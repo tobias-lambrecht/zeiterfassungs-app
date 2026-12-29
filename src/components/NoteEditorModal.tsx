@@ -9,9 +9,18 @@ import {
   Clock,
   AlertCircle,
   Loader2,
+  Bold,
+  Italic,
+  Heading2,
+  List,
+  CheckSquare,
+  Code,
+  Eye,
+  Pencil,
 } from 'lucide-react';
 import type { Category, Project, TimeEntry } from '../types';
 import { formatDurationCompact, formatTimeOfDay } from '../utils/time';
+import { MarkupContent } from '../utils/markup';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -80,18 +89,21 @@ export function NoteEditorModal({
   isBusy,
 }: NoteEditorModalProps) {
   const [text, setText] = useState('');
+  const [mode, setMode] = useState<'edit' | 'preview'>('edit');
   const [interimText, setInterimText] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isPolishing, setIsPolishing] = useState(false);
   const [previousTextBeforeAi, setPreviousTextBeforeAi] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const speechSupported = typeof window !== 'undefined' && getSpeechRecognitionCtor() !== null;
 
   useEffect(() => {
     if (!entry) return;
     setText(entry.note || '');
+    setMode('edit');
     setInterimText('');
     setPreviousTextBeforeAi(null);
     setLocalError(null);
@@ -127,6 +139,72 @@ export function NoteEditorModal({
     setInterimText('');
   };
 
+  const applyInlineWrap = (prefix: string, suffix: string, placeholder: string) => {
+    setMode('edit');
+    const el = textareaRef.current;
+    if (!el) {
+      setText((prev) => `${prev}${prefix}${placeholder}${suffix}`.slice(0, 4000));
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const selected = text.slice(start, end) || placeholder;
+    const next = `${text.slice(0, start)}${prefix}${selected}${suffix}${text.slice(end)}`.slice(
+      0,
+      4000,
+    );
+    setText(next);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const selStart = start + prefix.length;
+      el.setSelectionRange(selStart, selStart + selected.length);
+    });
+  };
+
+  const applyLinePrefix = (linePrefix: string, placeholder: string) => {
+    setMode('edit');
+    const el = textareaRef.current;
+    if (!el) {
+      setText((prev) => `${prev ? `${prev}\n` : ''}${linePrefix}${placeholder}`.slice(0, 4000));
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const lineStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+    const selected = text.slice(start, end);
+
+    if (selected.includes('\n')) {
+      const prefixed = selected
+        .split('\n')
+        .map((line) => `${linePrefix}${line}`)
+        .join('\n');
+      const next = `${text.slice(0, start)}${prefixed}${text.slice(end)}`.slice(0, 4000);
+      setText(next);
+    } else if (start === end && text.slice(lineStart, start).trim() === '') {
+      const next = `${text.slice(0, lineStart)}${linePrefix}${text.slice(lineStart)}`.slice(
+        0,
+        4000,
+      );
+      setText(next);
+      window.requestAnimationFrame(() => {
+        el.focus();
+        const pos = lineStart + linePrefix.length;
+        el.setSelectionRange(pos, pos);
+      });
+    } else {
+      const content = selected || placeholder;
+      const sep = start > 0 && text[start - 1] !== '\n' ? '\n' : '';
+      const insert = `${sep}${linePrefix}${content}`;
+      const next = `${text.slice(0, start)}${insert}${text.slice(end)}`.slice(0, 4000);
+      setText(next);
+      window.requestAnimationFrame(() => {
+        el.focus();
+        const selStart = start + sep.length + linePrefix.length;
+        el.setSelectionRange(selStart, selStart + content.length);
+      });
+    }
+  };
+
   const toggleDictation = () => {
     if (isListening) {
       stopDictation();
@@ -141,6 +219,7 @@ export function NoteEditorModal({
       return;
     }
 
+    setMode('edit');
     setLocalError(null);
     try {
       const recognition = new Ctor();
@@ -238,6 +317,7 @@ export function NoteEditorModal({
 
   if (!entry) return null;
 
+  const projectLabel = project?.name || entry.projectName;
   const projectColor = project?.color || '#4f46e5';
   const categoryColor = category?.color || '#0d9488';
 
@@ -254,7 +334,7 @@ export function NoteEditorModal({
         }
       }}
     >
-      <div className="flex h-[86vh] max-h-[760px] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className="flex h-[88vh] max-h-[780px] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Top bar */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div className="min-w-0">
@@ -262,16 +342,22 @@ export function NoteEditorModal({
               {isNewBooking ? 'Zeit gebucht — Was wurde gemacht?' : 'Tätigkeitsbericht bearbeiten'}
             </h2>
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-              <span
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-semibold"
-                style={{ backgroundColor: `${projectColor}15`, color: projectColor }}
-              >
+              {projectLabel ? (
                 <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: projectColor }}
-                />
-                {project?.name || entry.projectName}
-              </span>
+                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-semibold"
+                  style={{ backgroundColor: `${projectColor}15`, color: projectColor }}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: projectColor }}
+                  />
+                  {projectLabel}
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
+                  Ohne Projekt
+                </span>
+              )}
 
               {(category?.name || entry.categoryName) && (
                 <span
@@ -307,7 +393,7 @@ export function NoteEditorModal({
           </button>
         </div>
 
-        {/* Voice & AI Toolbar */}
+        {/* Voice, AI & View Mode Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-5 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -362,9 +448,86 @@ export function NoteEditorModal({
                 className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-200/70"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Original wiederherstellen
+                Original
               </button>
             )}
+          </div>
+
+          <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-0.5 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setMode('edit')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
+                mode === 'edit' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              <Pencil className="h-3 w-3" />
+              Bearbeiten
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('preview')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
+                mode === 'preview' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              <Eye className="h-3 w-3" />
+              Vorschau
+            </button>
+          </div>
+        </div>
+
+        {/* Markup Formatting Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-5 py-2">
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => applyInlineWrap('**', '**', 'Fett')}
+              title="Fett (**Text**)"
+              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <Bold className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyInlineWrap('*', '*', 'Kursiv')}
+              title="Kursiv (*Text*)"
+              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <Italic className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyLinePrefix('## ', 'Überschrift')}
+              title="Überschrift (## Titel)"
+              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <Heading2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyLinePrefix('- ', 'Listenpunkt')}
+              title="Aufzählung (- Punkt)"
+              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <List className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyLinePrefix('- [ ] ', 'Aufgabe')}
+              title="Checkliste (- [ ] Aufgabe)"
+              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyInlineWrap('`', '`', 'Code')}
+              title="Inline-Code (`Code`)"
+              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <Code className="h-3.5 w-3.5" />
+            </button>
           </div>
 
           <span className="text-[11px] text-slate-400">{text.length} / 4000</span>
@@ -389,16 +552,27 @@ export function NoteEditorModal({
           </div>
         )}
 
-        {/* Full-text editor */}
-        <div className="flex flex-1 flex-col p-5">
-          <textarea
-            autoFocus
-            maxLength={4000}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Beschreibe oder diktiere, was du in dieser Zeit erledigt hast…"
-            className="h-full min-h-[220px] w-full flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
-          />
+        {/* Full-text editor or Markdown preview */}
+        <div className="flex flex-1 flex-col overflow-hidden p-5">
+          {mode === 'edit' ? (
+            <textarea
+              ref={textareaRef}
+              autoFocus
+              maxLength={4000}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Beschreibe oder diktiere, was du in dieser Zeit erledigt hast… (Markdown wie **fett**, *kursiv*, - Listen oder - [ ] Checklisten wird unterstützt)"
+              className="h-full min-h-[220px] w-full flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
+            />
+          ) : (
+            <div className="h-full min-h-[220px] flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/40 p-4">
+              {text.trim() ? (
+                <MarkupContent text={text} />
+              ) : (
+                <p className="text-sm italic text-slate-400">Noch kein Text vorhanden.</p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Footer */}

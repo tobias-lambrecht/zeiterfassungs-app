@@ -60,14 +60,10 @@ function loadRunningTimer(uid: string): RunningTimer | null {
     const raw = window.localStorage.getItem(timerStorageKey(uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RunningTimer>;
-    if (
-      typeof parsed.projectId === 'string' &&
-      typeof parsed.projectName === 'string' &&
-      typeof parsed.startTime === 'number'
-    ) {
+    if (typeof parsed.startTime === 'number') {
       return {
-        projectId: parsed.projectId,
-        projectName: parsed.projectName,
+        projectId: typeof parsed.projectId === 'string' ? parsed.projectId : undefined,
+        projectName: typeof parsed.projectName === 'string' ? parsed.projectName : undefined,
         categoryId: typeof parsed.categoryId === 'string' ? parsed.categoryId : undefined,
         categoryName: typeof parsed.categoryName === 'string' ? parsed.categoryName : undefined,
         note: typeof parsed.note === 'string' ? parsed.note : '',
@@ -270,8 +266,8 @@ export default function App() {
           return {
             id: d.id,
             ownerId: String(data.ownerId),
-            projectId: String(data.projectId),
-            projectName: String(data.projectName),
+            projectId: typeof data.projectId === 'string' ? data.projectId : undefined,
+            projectName: typeof data.projectName === 'string' ? data.projectName : undefined,
             categoryId: typeof data.categoryId === 'string' ? data.categoryId : undefined,
             categoryName: typeof data.categoryName === 'string' ? data.categoryName : undefined,
             note: typeof data.note === 'string' ? data.note : undefined,
@@ -337,12 +333,8 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (activeProjects.length === 0) {
+    if (selectedProjectId && !activeProjects.some((p) => p.id === selectedProjectId)) {
       setSelectedProjectId('');
-      return;
-    }
-    if (!activeProjects.some((p) => p.id === selectedProjectId)) {
-      setSelectedProjectId(activeProjects[0].id);
     }
   }, [activeProjects, selectedProjectId]);
 
@@ -367,7 +359,9 @@ export default function App() {
   const totalsByProject = useMemo(() => {
     const totals: Record<string, number> = {};
     for (const entry of entries) {
-      totals[entry.projectId] = (totals[entry.projectId] || 0) + entry.durationSeconds;
+      if (entry.projectId) {
+        totals[entry.projectId] = (totals[entry.projectId] || 0) + entry.durationSeconds;
+      }
     }
     return totals;
   }, [entries]);
@@ -477,6 +471,38 @@ export default function App() {
     }
   };
 
+  const handleUpdateProject = async (
+    projectId: string,
+    input: { name: string; description: string; color: string },
+  ) => {
+    if (!user) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const trimmedName = input.name.trim().slice(0, 100);
+      const trimmedDesc = input.description.trim().slice(0, 500);
+      await updateDoc(doc(db, 'projects', projectId), {
+        name: trimmedName,
+        description: trimmedDesc ? trimmedDesc : deleteField(),
+        color: input.color,
+        updatedAt: Date.now(),
+      });
+      if (runningTimer && runningTimer.projectId === projectId) {
+        const updated = { ...runningTimer, projectName: trimmedName };
+        setRunningTimer(updated);
+        saveRunningTimer(user.uid, updated);
+      }
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `projects/${projectId}`);
+      } catch {
+        setErrorMessage('Projekt konnte nicht aktualisiert werden.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleCompleteProject = async (project: Project) => {
     if (!user) return;
     if (runningTimer && runningTimer.projectId === project.id) {
@@ -570,6 +596,36 @@ export default function App() {
     }
   };
 
+  const handleUpdateCategory = async (
+    categoryId: string,
+    input: { name: string; color: string },
+  ) => {
+    if (!user) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const trimmedName = input.name.trim().slice(0, 80);
+      await updateDoc(doc(db, 'categories', categoryId), {
+        name: trimmedName,
+        color: input.color,
+        updatedAt: Date.now(),
+      });
+      if (runningTimer && runningTimer.categoryId === categoryId) {
+        const updated = { ...runningTimer, categoryName: trimmedName };
+        setRunningTimer(updated);
+        saveRunningTimer(user.uid, updated);
+      }
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `categories/${categoryId}`);
+      } catch {
+        setErrorMessage('Kategorie konnte nicht aktualisiert werden.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleDeleteCategory = async (category: Category) => {
     if (!user) return;
     setIsBusy(true);
@@ -638,17 +694,12 @@ export default function App() {
     const currentUser = await ensureSignedIn();
     if (!currentUser) return;
 
-    const project = activeProjects.find((p) => p.id === projectId) || activeProjects[0];
-    if (!project) {
-      setIsProjectsOpen(true);
-      setErrorMessage('Bitte lege zuerst ein aktives Projekt an.');
-      return;
-    }
-
+    const project = projectId ? activeProjects.find((p) => p.id === projectId) : undefined;
     const category = categoryId ? categoriesById[categoryId] : undefined;
+
     const nextTimer: RunningTimer = {
-      projectId: project.id,
-      projectName: project.name,
+      projectId: project?.id,
+      projectName: project?.name,
       categoryId: category?.id,
       categoryName: category?.name,
       note: '',
@@ -671,14 +722,16 @@ export default function App() {
 
       const payload: Record<string, unknown> = {
         ownerId: currentUser.uid,
-        projectId: runningTimer.projectId,
-        projectName: runningTimer.projectName.slice(0, 100),
         startTime: runningTimer.startTime,
         endTime: Math.max(endTime, runningTimer.startTime),
         durationSeconds,
         createdAt: endTime,
         updatedAt: endTime,
       };
+      if (runningTimer.projectId && runningTimer.projectName) {
+        payload.projectId = runningTimer.projectId;
+        payload.projectName = runningTimer.projectName.slice(0, 100);
+      }
       if (runningTimer.categoryId && runningTimer.categoryName) {
         payload.categoryId = runningTimer.categoryId;
         payload.categoryName = runningTimer.categoryName.slice(0, 80);
@@ -1067,6 +1120,7 @@ export default function App() {
         totalsByProject={totalsByProject}
         runningProjectId={runningTimer?.projectId || null}
         onCreateProject={handleCreateProject}
+        onUpdateProject={handleUpdateProject}
         onCompleteProject={handleCompleteProject}
         onReopenProject={handleReopenProject}
         onDeleteProject={handleDeleteProject}
@@ -1078,6 +1132,7 @@ export default function App() {
         onClose={() => setIsCategoriesOpen(false)}
         categories={categories}
         onCreateCategory={handleCreateCategory}
+        onUpdateCategory={handleUpdateCategory}
         onDeleteCategory={handleDeleteCategory}
         isBusy={isBusy}
       />
@@ -1095,7 +1150,9 @@ export default function App() {
 
       <NoteEditorModal
         entry={editingNoteEntry}
-        project={editingNoteEntry ? projectsById[editingNoteEntry.projectId] : undefined}
+        project={
+          editingNoteEntry?.projectId ? projectsById[editingNoteEntry.projectId] : undefined
+        }
         category={
           editingNoteEntry?.categoryId
             ? categoriesById[editingNoteEntry.categoryId]

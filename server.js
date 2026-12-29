@@ -99,14 +99,15 @@ app.post('/api/polish-note', async (req, res) => {
       '- Korrigiere Rechtschreibung, Grammatik und Zeichensetzung.',
       '- Entferne Füllwörter, Wiederholungen und Versprecher.',
       '- Formuliere klar, professionell und kompakt in der gleichen Sprache (Deutsch).',
+      '- Behalte vorhandene Markdown-Formatierungen (z. B. **fett**, *kursiv*, - Listen, - [ ] Checklisten, ## Überschriften) bei oder gliedere mehrere Punkte sinnvoll mit Listenpunkten.',
       '- Erfinde KEINE neuen Fakten oder Details.',
-      '- Gib ausschließlich den geglätteten Text zurück, ohne Einleitung oder Anführungszeichen.',
+      '- Gib ausschließlich den geglätteten Text zurück, ohne Einleitung oder umschließende Anführungszeichen.',
       contextLine ? `\nKontext: ${contextLine}` : '',
       `\nOriginaltext:\n${rawText}`,
     ].join('\n');
 
     const response = await genai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       contents: prompt,
       config: {
         temperature: 0.2,

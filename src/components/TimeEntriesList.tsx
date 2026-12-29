@@ -16,6 +16,7 @@ import {
   formatTimeOfDay,
   getDayKey,
 } from '../utils/time';
+import { MarkupContent } from '../utils/markup';
 
 interface TimeEntriesListProps {
   entries: TimeEntry[];
@@ -49,7 +50,11 @@ export function TimeEntriesList({
   const filteredEntries = useMemo(() => {
     return entries
       .filter((entry) => {
-        if (filterProjectId && entry.projectId !== filterProjectId) return false;
+        if (filterProjectId === '__none__') {
+          if (entry.projectId) return false;
+        } else if (filterProjectId && entry.projectId !== filterProjectId) {
+          return false;
+        }
         if (filterCategoryId === '__none__') {
           if (entry.categoryId) return false;
         } else if (filterCategoryId && entry.categoryId !== filterCategoryId) {
@@ -103,6 +108,7 @@ export function TimeEntriesList({
             className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
           >
             <option value="">Alle Projekte</option>
+            <option value="__none__">Ohne Projekt</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name} {p.status === 'completed' ? '(Abgeschlossen)' : ''}
@@ -165,7 +171,7 @@ export function TimeEntriesList({
           <p className="mt-1 text-xs text-slate-500">
             {hasActiveFilter
               ? 'Passe den Projekt- oder Kategoriefilter an, um weitere Buchungen zu sehen.'
-              : 'Wähle oben ein Projekt und eine Kategorie und starte den Timer.'}
+              : 'Starte oben den Timer – optional mit Projekt und Kategorie.'}
           </p>
         </div>
       ) : (
@@ -186,10 +192,11 @@ export function TimeEntriesList({
 
                 <div className="divide-y divide-slate-100">
                   {dayEntries.map((entry) => {
-                    const project = projectsById[entry.projectId];
+                    const project = entry.projectId ? projectsById[entry.projectId] : undefined;
                     const category = entry.categoryId
                       ? categoriesById[entry.categoryId]
                       : undefined;
+                    const projectLabel = project?.name || entry.projectName;
                     const projectColor = project?.color || '#64748b';
                     const categoryColor = category?.color || '#0d9488';
 
@@ -200,19 +207,25 @@ export function TimeEntriesList({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold"
-                              style={{
-                                backgroundColor: `${projectColor}15`,
-                                color: projectColor,
-                              }}
-                            >
+                            {projectLabel ? (
                               <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: projectColor }}
-                              />
-                              {project?.name || entry.projectName}
-                            </span>
+                                className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold"
+                                style={{
+                                  backgroundColor: `${projectColor}15`,
+                                  color: projectColor,
+                                }}
+                              >
+                                <span
+                                  className="h-2 w-2 rounded-full"
+                                  style={{ backgroundColor: projectColor }}
+                                />
+                                {projectLabel}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                                Ohne Projekt
+                              </span>
+                            )}
 
                             {(category?.name || entry.categoryName) && (
                               <span
@@ -253,9 +266,10 @@ export function TimeEntriesList({
                             className="mt-2 block w-full text-left group"
                           >
                             {entry.note ? (
-                              <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700 group-hover:text-slate-900">
-                                {entry.note}
-                              </p>
+                              <MarkupContent
+                                text={entry.note}
+                                className="group-hover:text-slate-900"
+                              />
                             ) : (
                               <span className="inline-flex items-center gap-1.5 text-xs italic text-slate-400 group-hover:text-indigo-600">
                                 <Mic className="h-3.5 w-3.5" />

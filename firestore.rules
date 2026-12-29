@@ -23,9 +23,9 @@ rules_version = '2';
 //     updatedAt: number (required, >= createdAt)
 // - Collection /timeEntries/{entryId}:
 //     ownerId: string (required, immutable, 1..128)
-//     projectId: string (required, immutable, 1..128, must reference caller-owned project on create)
-//     projectName: string (required, 1..100)
-//     categoryId: string (optional, immutable, 1..128, must reference caller-owned category on create)
+//     projectId: string (optional, immutable, 1..128, must reference caller-owned project on create when present)
+//     projectName: string (optional, immutable, 1..100, paired with projectId)
+//     categoryId: string (optional, immutable, 1..128, must reference caller-owned category on create when present)
 //     categoryName: string (optional, immutable, 1..80, paired with categoryId)
 //     note: string (optional, 0..4000)
 //     startTime: number (required, immutable, > 0)
@@ -53,8 +53,9 @@ service cloud.firestore {
 
     function isAdmin() {
       return isAuthenticated()
-        && request.auth.token.email == 'tobias.lambrecht82@googlemail.com'
-        && request.auth.token.email_verified == true;
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'tobias.lambrecht82@googlemail.com';
     }
 
     function isApprovedUser() {
@@ -159,17 +160,24 @@ service cloud.firestore {
     }
 
     function isValidTimeEntry(data) {
-      return data.keys().hasAll(['ownerId', 'projectId', 'projectName', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['ownerId', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'projectId', 'projectName', 'categoryId', 'categoryName', 'note', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
         && data.ownerId is string
         && data.ownerId.size() >= 1
         && data.ownerId.size() <= 128
-        && data.projectId is string
-        && data.projectId.size() >= 1
-        && data.projectId.size() <= 128
-        && data.projectName is string
-        && data.projectName.size() >= 1
-        && data.projectName.size() <= 100
+        && (
+          (!('projectId' in data) && !('projectName' in data))
+          || (
+            'projectId' in data
+            && 'projectName' in data
+            && data.projectId is string
+            && data.projectId.size() >= 1
+            && data.projectId.size() <= 128
+            && data.projectName is string
+            && data.projectName.size() >= 1
+            && data.projectName.size() <= 100
+          )
+        )
         && (
           (!('categoryId' in data) && !('categoryName' in data))
           || (
@@ -240,12 +248,12 @@ service cloud.firestore {
       allow create: if isApprovedUser()
         && isCreatingOwnDoc()
         && isValidTimeEntry(request.resource.data)
-        && ownsProject(request.resource.data.projectId)
+        && (!('projectId' in request.resource.data) || ownsProject(request.resource.data.projectId))
         && (!('categoryId' in request.resource.data) || ownsCategory(request.resource.data.categoryId));
       allow update: if isApprovedUser()
         && isDocOwner()
         && isValidTimeEntry(request.resource.data)
-        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'categoryId', 'categoryName', 'startTime', 'endTime', 'durationSeconds', 'createdAt']);
+        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'projectName', 'categoryId', 'categoryName', 'startTime', 'endTime', 'durationSeconds', 'createdAt']);
       allow delete: if isApprovedUser() && isDocOwner();
     }
 

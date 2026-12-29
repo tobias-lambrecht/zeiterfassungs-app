@@ -91,7 +91,7 @@ export function exportEntriesToCsv(entries: TimeEntry[]): void {
       escapeCsv(endStr),
       escapeCsv(minutesStr),
       escapeCsv(hmsStr),
-      escapeCsv(entry.projectName),
+      escapeCsv(entry.projectName || 'Ohne Projekt'),
       escapeCsv(entry.categoryName || ''),
       escapeCsv(entry.note || ''),
     ].join(';');

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Play, Square, Trash2, Plus, Clock, WifiOff, Tag } from 'lucide-react';
+import { Play, Square, Trash2, Clock, WifiOff, Tag, FolderKanban } from 'lucide-react';
 import type { Category, Project, RunningTimer } from '../types';
 import { formatTimerDisplay, formatTimeOfDay } from '../utils/time';
 
@@ -55,7 +55,8 @@ export function TimerCard({
 
   useEffect(() => {
     if (runningTimer) {
-      document.title = `${formatTimerDisplay(elapsedSeconds)} · ${runningTimer.projectName} — Zeitwerk`;
+      const label = runningTimer.projectName || runningTimer.categoryName || 'Ohne Projekt';
+      document.title = `${formatTimerDisplay(elapsedSeconds)} · ${label} — Zeitwerk`;
     } else {
       document.title = 'Zeitwerk — Zeiterfassung';
     }
@@ -64,7 +65,7 @@ export function TimerCard({
     };
   }, [runningTimer, elapsedSeconds]);
 
-  const activeProjectForTimer = runningTimer
+  const activeProjectForTimer = runningTimer?.projectId
     ? activeProjects.find((p) => p.id === runningTimer.projectId)
     : activeProjects.find((p) => p.id === selectedProjectId);
 
@@ -73,8 +74,7 @@ export function TimerCard({
     : categories.find((c) => c.id === selectedCategoryId);
 
   const handleStart = async () => {
-    const targetProjectId = selectedProjectId || activeProjects[0]?.id || '';
-    await onStartTimer(targetProjectId, selectedCategoryId);
+    await onStartTimer(selectedProjectId, selectedCategoryId);
   };
 
   return (
@@ -118,13 +118,17 @@ export function TimerCard({
 
           {runningTimer && (
             <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-700">
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className="h-2.5 w-2.5 rounded-full"
-                  style={{ backgroundColor: activeProjectForTimer?.color || '#4f46e5' }}
-                />
-                {runningTimer.projectName}
-              </span>
+              {runningTimer.projectName ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: activeProjectForTimer?.color || '#4f46e5' }}
+                  />
+                  {runningTimer.projectName}
+                </span>
+              ) : (
+                <span className="text-slate-500">Ohne Projekt</span>
+              )}
               {runningTimer.categoryName && (
                 <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                   <span
@@ -138,44 +142,54 @@ export function TimerCard({
           )}
         </div>
 
-        {/* Right: Project + Category + Start/Stop */}
+        {/* Right: Project (optional) + Category (optional) + Start/Stop */}
         <div className="flex flex-1 flex-col gap-3 lg:max-w-xl">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {/* Project selector */}
             <div className="flex flex-col gap-1">
-              <label htmlFor="timer-project" className="text-xs font-medium text-slate-600">
-                Projekt
-              </label>
+              <div className="flex items-center justify-between">
+                <label htmlFor="timer-project" className="text-xs font-medium text-slate-600">
+                  Projekt (optional)
+                </label>
+                {!runningTimer && isAuthenticated && (
+                  <button
+                    type="button"
+                    onClick={onOpenProjectsModal}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline"
+                  >
+                    <FolderKanban className="h-3 w-3" />
+                    Verwalten
+                  </button>
+                )}
+              </div>
               {runningTimer ? (
                 <div className="flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium text-slate-800">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: activeProjectForTimer?.color || '#4f46e5' }}
-                  />
-                  <span className="truncate">{runningTimer.projectName}</span>
+                  {runningTimer.projectName ? (
+                    <>
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: activeProjectForTimer?.color || '#4f46e5' }}
+                      />
+                      <span className="truncate">{runningTimer.projectName}</span>
+                    </>
+                  ) : (
+                    <span className="text-slate-400">Ohne Projekt</span>
+                  )}
                 </div>
-              ) : activeProjects.length > 0 ? (
+              ) : (
                 <select
                   id="timer-project"
-                  value={selectedProjectId || activeProjects[0]?.id || ''}
+                  value={selectedProjectId}
                   onChange={(e) => onSelectProject(e.target.value)}
                   className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
                 >
+                  <option value="">Ohne Projekt</option>
                   {activeProjects.map((project) => (
                     <option key={project.id} value={project.id}>
                       {project.name}
                     </option>
                   ))}
                 </select>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onOpenProjectsModal}
-                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 text-sm font-medium text-slate-700 hover:border-indigo-400 hover:bg-indigo-50/50 hover:text-indigo-700"
-                >
-                  <Plus className="h-4 w-4" />
-                  Erstes Projekt anlegen
-                </button>
               )}
             </div>
 
@@ -183,7 +197,7 @@ export function TimerCard({
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between">
                 <label htmlFor="timer-category" className="text-xs font-medium text-slate-600">
-                  Kategorie
+                  Kategorie (optional)
                 </label>
                 {!runningTimer && isAuthenticated && (
                   <button
@@ -232,7 +246,7 @@ export function TimerCard({
             {!runningTimer ? (
               <button
                 type="button"
-                disabled={isBusy || (isAuthenticated && activeProjects.length === 0)}
+                disabled={isBusy}
                 onClick={handleStart}
                 className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >

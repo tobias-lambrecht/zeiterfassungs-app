@@ -163,8 +163,6 @@
       },
       "required": [
         "ownerId",
-        "projectId",
-        "projectName",
         "startTime",
         "endTime",
         "durationSeconds",

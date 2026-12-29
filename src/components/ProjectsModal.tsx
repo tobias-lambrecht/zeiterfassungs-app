@@ -6,6 +6,8 @@ import {
   FolderOpen,
   Archive,
   Trash2,
+  Pencil,
+  Check,
   X,
   Clock,
 } from 'lucide-react';
@@ -19,6 +21,10 @@ interface ProjectsModalProps {
   totalsByProject: Record<string, number>;
   runningProjectId: string | null;
   onCreateProject: (input: { name: string; description: string; color: string }) => Promise<void>;
+  onUpdateProject: (
+    projectId: string,
+    input: { name: string; description: string; color: string },
+  ) => Promise<void>;
   onCompleteProject: (project: Project) => Promise<void>;
   onReopenProject: (project: Project) => Promise<void>;
   onDeleteProject: (project: Project) => Promise<void>;
@@ -32,6 +38,7 @@ export function ProjectsModal({
   totalsByProject,
   runningProjectId,
   onCreateProject,
+  onUpdateProject,
   onCompleteProject,
   onReopenProject,
   onDeleteProject,
@@ -42,6 +49,12 @@ export function ProjectsModal({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [color, setColor] = useState<string>(PROJECT_COLORS[0].hex);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editColor, setEditColor] = useState<string>(PROJECT_COLORS[0].hex);
+
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -76,6 +89,26 @@ export function ProjectsModal({
     setColor(PROJECT_COLORS[(projects.length + 1) % PROJECT_COLORS.length].hex);
     setShowCreateForm(false);
     setTab('active');
+  };
+
+  const startEdit = (project: Project) => {
+    setEditingId(project.id);
+    setEditName(project.name);
+    setEditDescription(project.description || '');
+    setEditColor(project.color);
+    setConfirmDeleteId(null);
+  };
+
+  const saveEdit = async (e: FormEvent, projectId: string) => {
+    e.preventDefault();
+    const trimmed = editName.trim();
+    if (!trimmed) return;
+    await onUpdateProject(projectId, {
+      name: trimmed,
+      description: editDescription.trim(),
+      color: editColor,
+    });
+    setEditingId(null);
   };
 
   return (
@@ -240,6 +273,71 @@ export function ProjectsModal({
               visibleProjects.map((project) => {
                 const isRunningHere = runningProjectId === project.id;
                 const totalSecs = totalsByProject[project.id] || 0;
+                const isEditing = editingId === project.id;
+
+                if (isEditing) {
+                  return (
+                    <form
+                      key={project.id}
+                      onSubmit={(e) => saveEdit(e, project.id)}
+                      className="flex flex-col gap-2.5 rounded-xl border border-indigo-300 bg-indigo-50/30 p-3.5"
+                    >
+                      <input
+                        type="text"
+                        required
+                        autoFocus
+                        maxLength={100}
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        placeholder="Projektname"
+                        className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        maxLength={500}
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        placeholder="Beschreibung (optional)"
+                        className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {PROJECT_COLORS.map((swatch) => (
+                            <button
+                              key={swatch.hex}
+                              type="button"
+                              aria-label={swatch.name}
+                              onClick={() => setEditColor(swatch.hex)}
+                              className={`h-5 w-5 rounded-full ${
+                                editColor === swatch.hex
+                                  ? 'scale-110 ring-2 ring-slate-900 ring-offset-1'
+                                  : ''
+                              }`}
+                              style={{ backgroundColor: swatch.hex }}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/70"
+                          >
+                            Abbrechen
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isBusy || !editName.trim()}
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Speichern
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  );
+                }
 
                 return (
                   <div
@@ -300,37 +398,48 @@ export function ProjectsModal({
                         </button>
                       )}
 
-                      {confirmDeleteId === project.id ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={async () => {
-                              await onDeleteProject(project);
-                              setConfirmDeleteId(null);
-                            }}
-                            className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700"
-                          >
-                            Löschen?
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
-                          >
-                            Nein
-                          </button>
-                        </div>
-                      ) : (
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(project.id)}
-                          title="Projekt löschen"
-                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          onClick={() => startEdit(project)}
+                          title="Projekt bearbeiten"
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Pencil className="h-3.5 w-3.5" />
                         </button>
-                      )}
+
+                        {confirmDeleteId === project.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                await onDeleteProject(project);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700"
+                            >
+                              Löschen?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                            >
+                              Nein
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(project.id)}
+                            title="Projekt löschen"
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

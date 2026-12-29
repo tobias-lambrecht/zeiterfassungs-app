@@ -36,8 +36,8 @@ export interface Category {
 export interface TimeEntry {
   id: string;
   ownerId: string;
-  projectId: string;
-  projectName: string;
+  projectId?: string;
+  projectName?: string;
   categoryId?: string;
   categoryName?: string;
   note?: string;
@@ -50,8 +50,8 @@ export interface TimeEntry {
 }
 
 export interface RunningTimer {
-  projectId: string;
-  projectName: string;
+  projectId?: string;
+  projectName?: string;
   categoryId?: string;
   categoryName?: string;
   note: string;
