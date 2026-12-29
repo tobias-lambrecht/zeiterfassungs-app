@@ -1,6 +1,14 @@
-import { useMemo, useState } from 'react';
-import { Download, Trash2, Pencil, Check, X, CloudOff, Clock } from 'lucide-react';
-import type { Project, TimeEntry } from '../types';
+import { useMemo } from 'react';
+import {
+  Download,
+  Trash2,
+  MessageSquareText,
+  Mic,
+  CloudOff,
+  Clock,
+  FilterX,
+} from 'lucide-react';
+import type { Category, Project, TimeEntry } from '../types';
 import {
   exportEntriesToCsv,
   formatDayHeading,
@@ -11,30 +19,46 @@ import {
 
 interface TimeEntriesListProps {
   entries: TimeEntry[];
+  projects: Project[];
+  categories: Category[];
   projectsById: Record<string, Project>;
-  selectedFilterProjectId: string | null;
-  onUpdateEntryNote: (entryId: string, note: string) => Promise<void>;
+  categoriesById: Record<string, Category>;
+  filterProjectId: string;
+  filterCategoryId: string;
+  onChangeFilterProject: (projectId: string) => void;
+  onChangeFilterCategory: (categoryId: string) => void;
+  onOpenNoteEditor: (entry: TimeEntry) => void;
   onDeleteEntry: (entryId: string) => Promise<void>;
   isBusy: boolean;
 }
 
 export function TimeEntriesList({
   entries,
+  projects,
+  categories,
   projectsById,
-  selectedFilterProjectId,
-  onUpdateEntryNote,
+  categoriesById,
+  filterProjectId,
+  filterCategoryId,
+  onChangeFilterProject,
+  onChangeFilterCategory,
+  onOpenNoteEditor,
   onDeleteEntry,
   isBusy,
 }: TimeEntriesListProps) {
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editNote, setEditNote] = useState('');
-
   const filteredEntries = useMemo(() => {
-    const list = selectedFilterProjectId
-      ? entries.filter((e) => e.projectId === selectedFilterProjectId)
-      : entries;
-    return [...list].sort((a, b) => b.startTime - a.startTime);
-  }, [entries, selectedFilterProjectId]);
+    return entries
+      .filter((entry) => {
+        if (filterProjectId && entry.projectId !== filterProjectId) return false;
+        if (filterCategoryId === '__none__') {
+          if (entry.categoryId) return false;
+        } else if (filterCategoryId && entry.categoryId !== filterCategoryId) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.startTime - a.startTime);
+  }, [entries, filterProjectId, filterCategoryId]);
 
   const groupedByDay = useMemo(() => {
     const map = new Map<string, TimeEntry[]>();
@@ -50,54 +74,98 @@ export function TimeEntriesList({
     return Array.from(map.entries());
   }, [filteredEntries]);
 
-  const selectedProjectName = selectedFilterProjectId
-    ? projectsById[selectedFilterProjectId]?.name
-    : null;
+  const filteredTotalSeconds = useMemo(
+    () => filteredEntries.reduce((sum, e) => sum + e.durationSeconds, 0),
+    [filteredEntries],
+  );
 
-  const startEdit = (entry: TimeEntry) => {
-    setEditingId(entry.id);
-    setEditNote(entry.note || '');
-  };
-
-  const saveEdit = async (entryId: string) => {
-    await onUpdateEntryNote(entryId, editNote.trim());
-    setEditingId(null);
-  };
+  const hasActiveFilter = Boolean(filterProjectId || filterCategoryId);
 
   return (
     <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Header & Filter Bar */}
+      <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            Gebuchte Zeiten
-            {selectedProjectName ? ` · ${selectedProjectName}` : ''}
-          </h2>
+          <h2 className="text-base font-semibold text-slate-900">Gebuchte Zeiten</h2>
           <p className="text-xs text-slate-500">
             {filteredEntries.length}{' '}
             {filteredEntries.length === 1 ? 'Eintrag' : 'Einträge'}
+            {hasActiveFilter && ` · Summe: ${formatDurationCompact(filteredTotalSeconds)}`}
           </p>
         </div>
 
-        {filteredEntries.length > 0 && (
-          <button
-            type="button"
-            onClick={() => exportEntriesToCsv(filteredEntries)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Project filter */}
+          <select
+            aria-label="Nach Projekt filtern"
+            value={filterProjectId}
+            onChange={(e) => onChangeFilterProject(e.target.value)}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
           >
-            <Download className="h-3.5 w-3.5" />
-            CSV exportieren
-          </button>
-        )}
+            <option value="">Alle Projekte</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} {p.status === 'completed' ? '(Abgeschlossen)' : ''}
+              </option>
+            ))}
+          </select>
+
+          {/* Category filter */}
+          <select
+            aria-label="Nach Kategorie filtern"
+            value={filterCategoryId}
+            onChange={(e) => onChangeFilterCategory(e.target.value)}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+          >
+            <option value="">Alle Kategorien</option>
+            <option value="__none__">Ohne Kategorie</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
+          {hasActiveFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                onChangeFilterProject('');
+                onChangeFilterCategory('');
+              }}
+              className="inline-flex h-9 items-center gap-1 rounded-lg bg-slate-100 px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-200 hover:text-slate-900"
+            >
+              <FilterX className="h-3.5 w-3.5" />
+              Zurücksetzen
+            </button>
+          )}
+
+          {filteredEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => exportEntriesToCsv(filteredEntries)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              CSV
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* Entries */}
       {groupedByDay.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-200 px-6 py-12 text-center">
           <Clock className="mx-auto h-8 w-8 text-slate-300" />
           <p className="mt-3 text-sm font-medium text-slate-700">
-            Noch keine Zeitbuchungen vorhanden
+            {hasActiveFilter
+              ? 'Keine Zeitbuchungen für diesen Filter gefunden'
+              : 'Noch keine Zeitbuchungen vorhanden'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Wähle oben ein Projekt und starte den Timer, um deine erste Buchung zu erfassen.
+            {hasActiveFilter
+              ? 'Passe den Projekt- oder Kategoriefilter an, um weitere Buchungen zu sehen.'
+              : 'Wähle oben ein Projekt und eine Kategorie und starte den Timer.'}
           </p>
         </div>
       ) : (
@@ -119,29 +187,48 @@ export function TimeEntriesList({
                 <div className="divide-y divide-slate-100">
                   {dayEntries.map((entry) => {
                     const project = projectsById[entry.projectId];
-                    const color = project?.color || '#64748b';
-                    const isEditing = editingId === entry.id;
+                    const category = entry.categoryId
+                      ? categoriesById[entry.categoryId]
+                      : undefined;
+                    const projectColor = project?.color || '#64748b';
+                    const categoryColor = category?.color || '#0d9488';
 
                     return (
                       <div
                         key={entry.id}
-                        className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                        className="flex flex-col gap-2.5 py-3.5 sm:flex-row sm:items-start sm:justify-between"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
                               className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold"
                               style={{
-                                backgroundColor: `${color}15`,
-                                color,
+                                backgroundColor: `${projectColor}15`,
+                                color: projectColor,
                               }}
                             >
                               <span
                                 className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: color }}
+                                style={{ backgroundColor: projectColor }}
                               />
                               {project?.name || entry.projectName}
                             </span>
+
+                            {(category?.name || entry.categoryName) && (
+                              <span
+                                className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium"
+                                style={{
+                                  backgroundColor: `${categoryColor}15`,
+                                  color: categoryColor,
+                                }}
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: categoryColor }}
+                                />
+                                {category?.name || entry.categoryName}
+                              </span>
+                            )}
 
                             {project?.status === 'completed' && (
                               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
@@ -160,43 +247,22 @@ export function TimeEntriesList({
                             )}
                           </div>
 
-                          {isEditing ? (
-                            <div className="mt-2 flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                maxLength={500}
-                                value={editNote}
-                                onChange={(e) => setEditNote(e.target.value)}
-                                placeholder="Tätigkeit beschreiben..."
-                                className="h-8 flex-1 rounded-lg border border-slate-300 px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => saveEdit(entry.id)}
-                                className="rounded-lg bg-indigo-600 p-1.5 text-white hover:bg-indigo-700"
-                                title="Speichern"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingId(null)}
-                                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
-                                title="Abbrechen"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <p className="mt-1 text-sm text-slate-700">
-                              {entry.note ? (
-                                entry.note
-                              ) : (
-                                <span className="italic text-slate-400">Ohne Notiz</span>
-                              )}
-                            </p>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenNoteEditor(entry)}
+                            className="mt-2 block w-full text-left group"
+                          >
+                            {entry.note ? (
+                              <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700 group-hover:text-slate-900">
+                                {entry.note}
+                              </p>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 text-xs italic text-slate-400 group-hover:text-indigo-600">
+                                <Mic className="h-3.5 w-3.5" />
+                                Kommentar eingeben oder diktieren…
+                              </span>
+                            )}
+                          </button>
                         </div>
 
                         <div className="flex items-center justify-between gap-4 sm:justify-end">
@@ -212,11 +278,11 @@ export function TimeEntriesList({
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => startEdit(entry)}
-                              title="Notiz bearbeiten"
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                              onClick={() => onOpenNoteEditor(entry)}
+                              title="Kommentar im Volltextfenster bearbeiten oder diktieren"
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <MessageSquareText className="h-4 w-4" />
                             </button>
                             <button
                               type="button"
@@ -225,7 +291,7 @@ export function TimeEntriesList({
                               title="Buchung löschen"
                               className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-4 w-4" />
                             </button>
                           </div>
                         </div>

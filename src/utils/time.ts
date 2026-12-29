@@ -67,7 +67,16 @@ export function isInCurrentWeek(timestampMs: number, referenceMs = Date.now()): 
 }
 
 export function exportEntriesToCsv(entries: TimeEntry[]): void {
-  const header = ['Datum', 'Start', 'Ende', 'Dauer (Minuten)', 'Dauer (HH:MM:SS)', 'Projekt', 'Notiz'];
+  const header = [
+    'Datum',
+    'Start',
+    'Ende',
+    'Dauer (Minuten)',
+    'Dauer (HH:MM:SS)',
+    'Projekt',
+    'Kategorie',
+    'Kommentar',
+  ];
   const escapeCsv = (value: string) => `"${value.replaceAll('"', '""')}"`;
 
   const rows = entries.map((entry) => {
@@ -83,6 +92,7 @@ export function exportEntriesToCsv(entries: TimeEntry[]): void {
       escapeCsv(minutesStr),
       escapeCsv(hmsStr),
       escapeCsv(entry.projectName),
+      escapeCsv(entry.categoryName || ''),
       escapeCsv(entry.note || ''),
     ].join(';');
   });

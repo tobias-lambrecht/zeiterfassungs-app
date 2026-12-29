@@ -8,6 +8,7 @@ import {
   doc,
   onSnapshot,
   query,
+  setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -20,6 +21,10 @@ import {
   RefreshCw,
   ExternalLink,
   AlertCircle,
+  FolderKanban,
+  Tag,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react';
 import {
   auth,
@@ -30,11 +35,21 @@ import {
   OperationType,
   signInWithGoogle,
 } from './firebase';
-import type { Project, RunningTimer, TimeEntry } from './types';
+import {
+  ADMIN_EMAIL,
+  type AllowedUser,
+  type Category,
+  type Project,
+  type RunningTimer,
+  type TimeEntry,
+} from './types';
 import { formatDurationCompact, isInCurrentWeek, isSameDay } from './utils/time';
 import { TimerCard } from './components/TimerCard';
-import { ProjectsSidebar } from './components/ProjectsSidebar';
 import { TimeEntriesList } from './components/TimeEntriesList';
+import { ProjectsModal } from './components/ProjectsModal';
+import { CategoriesModal } from './components/CategoriesModal';
+import { AccessControlModal } from './components/AccessControlModal';
+import { NoteEditorModal } from './components/NoteEditorModal';
 
 function timerStorageKey(uid: string): string {
   return `zeitwerk_running_timer_${uid}`;
@@ -53,6 +68,8 @@ function loadRunningTimer(uid: string): RunningTimer | null {
       return {
         projectId: parsed.projectId,
         projectName: parsed.projectName,
+        categoryId: typeof parsed.categoryId === 'string' ? parsed.categoryId : undefined,
+        categoryName: typeof parsed.categoryName === 'string' ? parsed.categoryName : undefined,
         note: typeof parsed.note === 'string' ? parsed.note : '',
         startTime: parsed.startTime,
       };
@@ -75,19 +92,40 @@ function saveRunningTimer(uid: string, timer: RunningTimer | null): void {
   }
 }
 
+type AccessStatus = 'unknown' | 'checking' | 'approved' | 'denied';
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [accessStatus, setAccessStatus] = useState<AccessStatus>('unknown');
+
   const [projects, setProjects] = useState<Project[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [entries, setEntries] = useState<TimeEntry[]>([]);
+  const [allowedUsers, setAllowedUsers] = useState<AllowedUser[]>([]);
+
   const [selectedProjectId, setSelectedProjectId] = useState('');
-  const [selectedFilterProjectId, setSelectedFilterProjectId] = useState<string | null>(null);
+  const [selectedCategoryId, setSelectedCategoryId] = useState('');
+  const [filterProjectId, setFilterProjectId] = useState('');
+  const [filterCategoryId, setFilterCategoryId] = useState('');
+
   const [runningTimer, setRunningTimer] = useState<RunningTimer | null>(null);
-  const [showCreateForm, setShowCreateForm] = useState(false);
+
+  // Header modals & full-text note editor modal
+  const [isProjectsOpen, setIsProjectsOpen] = useState(false);
+  const [isCategoriesOpen, setIsCategoriesOpen] = useState(false);
+  const [isAccessOpen, setIsAccessOpen] = useState(false);
+  const [editingNoteEntry, setEditingNoteEntry] = useState<TimeEntry | null>(null);
+  const [editingNoteIsNew, setEditingNoteIsNew] = useState(false);
+
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showOpenBrowserLink, setShowOpenBrowserLink] = useState(() => isEmbeddedPreview());
+
+  const isAdmin = Boolean(
+    user?.email && user.emailVerified && user.email.toLowerCase() === ADMIN_EMAIL,
+  );
 
   // Online / offline listeners
   useEffect(() => {
@@ -101,117 +139,203 @@ export default function App() {
     };
   }, []);
 
-  // Auth + scoped Firestore realtime listeners
+  // Auth + Access allowlist check
   useEffect(() => {
-    let unsubProjects: (() => void) | null = null;
-    let unsubEntries: (() => void) | null = null;
+    let unsubAllowCheck: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
-      unsubProjects?.();
-      unsubEntries?.();
-      unsubProjects = null;
-      unsubEntries = null;
+      unsubAllowCheck?.();
+      unsubAllowCheck = null;
 
       setUser(currentUser);
       setAuthReady(true);
 
       if (!currentUser) {
+        setAccessStatus('unknown');
         setProjects([]);
+        setCategories([]);
         setEntries([]);
+        setAllowedUsers([]);
         setRunningTimer(null);
         setSelectedProjectId('');
-        setSelectedFilterProjectId(null);
+        setSelectedCategoryId('');
+        setFilterProjectId('');
+        setFilterCategoryId('');
+        setEditingNoteEntry(null);
         return;
       }
 
-      setRunningTimer(loadRunningTimer(currentUser.uid));
+      const normalizedEmail = (currentUser.email || '').trim().toLowerCase();
+      if (currentUser.emailVerified && normalizedEmail === ADMIN_EMAIL) {
+        setAccessStatus('approved');
+        return;
+      }
 
-      const projectsQuery = query(
-        collection(db, 'projects'),
-        where('ownerId', '==', currentUser.uid),
-      );
-      unsubProjects = onSnapshot(
-        projectsQuery,
-        { includeMetadataChanges: true },
-        (snapshot) => {
-          const items: Project[] = snapshot.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              ownerId: String(data.ownerId),
-              name: String(data.name),
-              description: typeof data.description === 'string' ? data.description : undefined,
-              color: String(data.color || '#4f46e5'),
-              status: data.status === 'completed' ? 'completed' : 'active',
-              createdAt: Number(data.createdAt || 0),
-              updatedAt: Number(data.updatedAt || 0),
-              completedAt:
-                typeof data.completedAt === 'number' ? data.completedAt : undefined,
-              hasPendingWrites: d.metadata.hasPendingWrites,
-            };
-          });
-          items.sort((a, b) => b.createdAt - a.createdAt);
-          setProjects(items);
-        },
-        (err) => {
-          try {
-            handleFirestoreError(err, OperationType.LIST, 'projects');
-          } catch {
-            setErrorMessage('Projekte konnten nicht geladen werden. Bitte erneut versuchen.');
-          }
-        },
-      );
+      if (!currentUser.emailVerified || !normalizedEmail) {
+        setAccessStatus('denied');
+        return;
+      }
 
-      const entriesQuery = query(
-        collection(db, 'timeEntries'),
-        where('ownerId', '==', currentUser.uid),
-      );
-      unsubEntries = onSnapshot(
-        entriesQuery,
-        { includeMetadataChanges: true },
-        (snapshot) => {
-          const items: TimeEntry[] = snapshot.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              ownerId: String(data.ownerId),
-              projectId: String(data.projectId),
-              projectName: String(data.projectName),
-              note: typeof data.note === 'string' ? data.note : undefined,
-              startTime: Number(data.startTime || 0),
-              endTime: Number(data.endTime || 0),
-              durationSeconds: Number(data.durationSeconds || 0),
-              createdAt: Number(data.createdAt || 0),
-              updatedAt: Number(data.updatedAt || 0),
-              hasPendingWrites: d.metadata.hasPendingWrites,
-            };
-          });
-          items.sort((a, b) => b.startTime - a.startTime);
-          setEntries(items);
+      setAccessStatus('checking');
+      unsubAllowCheck = onSnapshot(
+        doc(db, 'allowedUsers', normalizedEmail),
+        (snap) => {
+          setAccessStatus(snap.exists() ? 'approved' : 'denied');
         },
-        (err) => {
-          try {
-            handleFirestoreError(err, OperationType.LIST, 'timeEntries');
-          } catch {
-            setErrorMessage('Zeitbuchungen konnten nicht geladen werden. Bitte erneut versuchen.');
-          }
+        () => {
+          setAccessStatus('denied');
         },
       );
     });
 
     return () => {
       unsubAuth();
-      unsubProjects?.();
-      unsubEntries?.();
+      unsubAllowCheck?.();
     };
   }, []);
+
+  // Scoped Firestore listeners ONLY once approved
+  useEffect(() => {
+    if (!user || accessStatus !== 'approved') {
+      return;
+    }
+
+    setRunningTimer(loadRunningTimer(user.uid));
+
+    const unsubProjects = onSnapshot(
+      query(collection(db, 'projects'), where('ownerId', '==', user.uid)),
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        const items: Project[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            ownerId: String(data.ownerId),
+            name: String(data.name),
+            description: typeof data.description === 'string' ? data.description : undefined,
+            color: String(data.color || '#4f46e5'),
+            status: data.status === 'completed' ? 'completed' : 'active',
+            createdAt: Number(data.createdAt || 0),
+            updatedAt: Number(data.updatedAt || 0),
+            completedAt: typeof data.completedAt === 'number' ? data.completedAt : undefined,
+            hasPendingWrites: d.metadata.hasPendingWrites,
+          };
+        });
+        items.sort((a, b) => b.createdAt - a.createdAt);
+        setProjects(items);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'projects');
+        } catch {
+          setErrorMessage('Projekte konnten nicht geladen werden.');
+        }
+      },
+    );
+
+    const unsubCategories = onSnapshot(
+      query(collection(db, 'categories'), where('ownerId', '==', user.uid)),
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        const items: Category[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            ownerId: String(data.ownerId),
+            name: String(data.name),
+            color: String(data.color || '#0d9488'),
+            createdAt: Number(data.createdAt || 0),
+            updatedAt: Number(data.updatedAt || 0),
+            hasPendingWrites: d.metadata.hasPendingWrites,
+          };
+        });
+        items.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+        setCategories(items);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'categories');
+        } catch {
+          setErrorMessage('Kategorien konnten nicht geladen werden.');
+        }
+      },
+    );
+
+    const unsubEntries = onSnapshot(
+      query(collection(db, 'timeEntries'), where('ownerId', '==', user.uid)),
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        const items: TimeEntry[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            ownerId: String(data.ownerId),
+            projectId: String(data.projectId),
+            projectName: String(data.projectName),
+            categoryId: typeof data.categoryId === 'string' ? data.categoryId : undefined,
+            categoryName: typeof data.categoryName === 'string' ? data.categoryName : undefined,
+            note: typeof data.note === 'string' ? data.note : undefined,
+            startTime: Number(data.startTime || 0),
+            endTime: Number(data.endTime || 0),
+            durationSeconds: Number(data.durationSeconds || 0),
+            createdAt: Number(data.createdAt || 0),
+            updatedAt: Number(data.updatedAt || 0),
+            hasPendingWrites: d.metadata.hasPendingWrites,
+          };
+        });
+        items.sort((a, b) => b.startTime - a.startTime);
+        setEntries(items);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'timeEntries');
+        } catch {
+          setErrorMessage('Zeitbuchungen konnten nicht geladen werden.');
+        }
+      },
+    );
+
+    let unsubAllowedUsers: (() => void) | null = null;
+    if (isAdmin) {
+      unsubAllowedUsers = onSnapshot(
+        collection(db, 'allowedUsers'),
+        (snapshot) => {
+          const items: AllowedUser[] = snapshot.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              email: String(data.email || d.id),
+              addedBy: String(data.addedBy || ''),
+              note: typeof data.note === 'string' ? data.note : undefined,
+              createdAt: Number(data.createdAt || 0),
+            };
+          });
+          items.sort((a, b) => b.createdAt - a.createdAt);
+          setAllowedUsers(items);
+        },
+        (err) => {
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'allowedUsers');
+          } catch {
+            setErrorMessage('Freigabeliste konnte nicht geladen werden.');
+          }
+        },
+      );
+    }
+
+    return () => {
+      unsubProjects();
+      unsubCategories();
+      unsubEntries();
+      unsubAllowedUsers?.();
+    };
+  }, [user, accessStatus, isAdmin]);
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
     [projects],
   );
 
-  // Keep selectedProjectId valid when active projects change
   useEffect(() => {
     if (activeProjects.length === 0) {
       setSelectedProjectId('');
@@ -222,13 +346,23 @@ export default function App() {
     }
   }, [activeProjects, selectedProjectId]);
 
+  useEffect(() => {
+    if (selectedCategoryId && !categories.some((c) => c.id === selectedCategoryId)) {
+      setSelectedCategoryId('');
+    }
+  }, [categories, selectedCategoryId]);
+
   const projectsById = useMemo(() => {
     const map: Record<string, Project> = {};
-    for (const p of projects) {
-      map[p.id] = p;
-    }
+    for (const p of projects) map[p.id] = p;
     return map;
   }, [projects]);
+
+  const categoriesById = useMemo(() => {
+    const map: Record<string, Category> = {};
+    for (const c of categories) map[c.id] = c;
+    return map;
+  }, [categories]);
 
   const totalsByProject = useMemo(() => {
     const totals: Record<string, number> = {};
@@ -241,8 +375,9 @@ export default function App() {
   const hasPendingSync = useMemo(
     () =>
       projects.some((p) => p.hasPendingWrites) ||
+      categories.some((c) => c.hasPendingWrites) ||
       entries.some((e) => e.hasPendingWrites),
-    [projects, entries],
+    [projects, categories, entries],
   );
 
   const todaySeconds = useMemo(
@@ -270,8 +405,7 @@ export default function App() {
     if (auth.currentUser) return auth.currentUser;
     setErrorMessage(null);
     try {
-      const signedIn = await signInWithGoogle();
-      return signedIn;
+      return await signInWithGoogle();
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (
@@ -305,6 +439,7 @@ export default function App() {
     await signOut(auth);
   };
 
+  // --- Projects CRUD ---
   const handleCreateProject = async (input: {
     name: string;
     description: string;
@@ -342,87 +477,10 @@ export default function App() {
     }
   };
 
-  const handleStartTimer = async (projectId: string, note: string) => {
-    setErrorMessage(null);
-    const currentUser = await ensureSignedIn();
-    if (!currentUser) return;
-
-    const project = activeProjects.find((p) => p.id === projectId) || activeProjects[0];
-    if (!project) {
-      setShowCreateForm(true);
-      setErrorMessage('Bitte lege zuerst ein aktives Projekt an.');
-      return;
-    }
-
-    const nextTimer: RunningTimer = {
-      projectId: project.id,
-      projectName: project.name,
-      note,
-      startTime: Date.now(),
-    };
-    setRunningTimer(nextTimer);
-    saveRunningTimer(currentUser.uid, nextTimer);
-  };
-
-  const handleUpdateRunningNote = (note: string) => {
-    if (!runningTimer || !user) return;
-    const updated = { ...runningTimer, note };
-    setRunningTimer(updated);
-    saveRunningTimer(user.uid, updated);
-  };
-
-  const handleStopAndBook = async (note: string) => {
-    if (!runningTimer) return;
-    setIsBusy(true);
-    setErrorMessage(null);
-    try {
-      const currentUser = await ensureSignedIn();
-      if (!currentUser) return;
-
-      const endTime = Date.now();
-      const durationSeconds = Math.max(1, Math.round((endTime - runningTimer.startTime) / 1000));
-      const trimmedNote = note.trim();
-
-      const payload: Record<string, unknown> = {
-        ownerId: currentUser.uid,
-        projectId: runningTimer.projectId,
-        projectName: runningTimer.projectName.slice(0, 100),
-        startTime: runningTimer.startTime,
-        endTime: Math.max(endTime, runningTimer.startTime),
-        durationSeconds,
-        createdAt: endTime,
-        updatedAt: endTime,
-      };
-      if (trimmedNote) {
-        payload.note = trimmedNote.slice(0, 500);
-      }
-
-      // Clear local running timer immediately so UI feels instant even offline
-      setRunningTimer(null);
-      saveRunningTimer(currentUser.uid, null);
-
-      await addDoc(collection(db, 'timeEntries'), payload);
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.CREATE, 'timeEntries');
-      } catch {
-        setErrorMessage('Zeitbuchung konnte nicht gespeichert werden.');
-      }
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleDiscardTimer = () => {
-    if (!user) return;
-    setRunningTimer(null);
-    saveRunningTimer(user.uid, null);
-  };
-
   const handleCompleteProject = async (project: Project) => {
     if (!user) return;
     if (runningTimer && runningTimer.projectId === project.id) {
-      await handleStopAndBook(runningTimer.note);
+      await handleStopAndBook();
     }
     setIsBusy(true);
     setErrorMessage(null);
@@ -474,9 +532,7 @@ export default function App() {
     setErrorMessage(null);
     try {
       await deleteDoc(doc(db, 'projects', project.id));
-      if (selectedFilterProjectId === project.id) {
-        setSelectedFilterProjectId(null);
-      }
+      if (filterProjectId === project.id) setFilterProjectId('');
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.DELETE, `projects/${project.id}`);
@@ -488,24 +544,232 @@ export default function App() {
     }
   };
 
+  // --- Categories CRUD ---
+  const handleCreateCategory = async (input: { name: string; color: string }) => {
+    if (!user) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const now = Date.now();
+      const ref = await addDoc(collection(db, 'categories'), {
+        ownerId: user.uid,
+        name: input.name.slice(0, 80),
+        color: input.color,
+        createdAt: now,
+        updatedAt: now,
+      });
+      if (!selectedCategoryId) setSelectedCategoryId(ref.id);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.CREATE, 'categories');
+      } catch {
+        setErrorMessage('Kategorie konnte nicht gespeichert werden.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleDeleteCategory = async (category: Category) => {
+    if (!user) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      await deleteDoc(doc(db, 'categories', category.id));
+      if (filterCategoryId === category.id) setFilterCategoryId('');
+      if (selectedCategoryId === category.id) setSelectedCategoryId('');
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `categories/${category.id}`);
+      } catch {
+        setErrorMessage('Kategorie konnte nicht gelöscht werden.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // --- Allowlist (Admin only) ---
+  const handleGrantAccess = async (email: string, note: string) => {
+    if (!user || !isAdmin) return;
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const payload: Record<string, unknown> = {
+        email: normalized,
+        addedBy: ADMIN_EMAIL,
+        createdAt: Date.now(),
+      };
+      if (note) payload.note = note.slice(0, 200);
+      await setDoc(doc(db, 'allowedUsers', normalized), payload);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `allowedUsers/${normalized}`);
+      } catch {
+        setErrorMessage('Freigabe konnte nicht gespeichert werden.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRevokeAccess = async (emailId: string) => {
+    if (!user || !isAdmin) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      await deleteDoc(doc(db, 'allowedUsers', emailId));
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `allowedUsers/${emailId}`);
+      } catch {
+        setErrorMessage('Freigabe konnte nicht entfernt werden.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // --- Timer ---
+  const handleStartTimer = async (projectId: string, categoryId: string) => {
+    setErrorMessage(null);
+    const currentUser = await ensureSignedIn();
+    if (!currentUser) return;
+
+    const project = activeProjects.find((p) => p.id === projectId) || activeProjects[0];
+    if (!project) {
+      setIsProjectsOpen(true);
+      setErrorMessage('Bitte lege zuerst ein aktives Projekt an.');
+      return;
+    }
+
+    const category = categoryId ? categoriesById[categoryId] : undefined;
+    const nextTimer: RunningTimer = {
+      projectId: project.id,
+      projectName: project.name,
+      categoryId: category?.id,
+      categoryName: category?.name,
+      note: '',
+      startTime: Date.now(),
+    };
+    setRunningTimer(nextTimer);
+    saveRunningTimer(currentUser.uid, nextTimer);
+  };
+
+  const handleStopAndBook = async () => {
+    if (!runningTimer) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const currentUser = await ensureSignedIn();
+      if (!currentUser) return;
+
+      const endTime = Date.now();
+      const durationSeconds = Math.max(1, Math.round((endTime - runningTimer.startTime) / 1000));
+
+      const payload: Record<string, unknown> = {
+        ownerId: currentUser.uid,
+        projectId: runningTimer.projectId,
+        projectName: runningTimer.projectName.slice(0, 100),
+        startTime: runningTimer.startTime,
+        endTime: Math.max(endTime, runningTimer.startTime),
+        durationSeconds,
+        createdAt: endTime,
+        updatedAt: endTime,
+      };
+      if (runningTimer.categoryId && runningTimer.categoryName) {
+        payload.categoryId = runningTimer.categoryId;
+        payload.categoryName = runningTimer.categoryName.slice(0, 80);
+      }
+
+      const timerSnapshot = runningTimer;
+      setRunningTimer(null);
+      saveRunningTimer(currentUser.uid, null);
+
+      const newRef = await addDoc(collection(db, 'timeEntries'), payload);
+
+      // Immediately open the full-text / voice comment modal for this booked entry
+      setEditingNoteEntry({
+        id: newRef.id,
+        ownerId: currentUser.uid,
+        projectId: timerSnapshot.projectId,
+        projectName: timerSnapshot.projectName,
+        categoryId: timerSnapshot.categoryId,
+        categoryName: timerSnapshot.categoryName,
+        note: '',
+        startTime: timerSnapshot.startTime,
+        endTime: Math.max(endTime, timerSnapshot.startTime),
+        durationSeconds,
+        createdAt: endTime,
+        updatedAt: endTime,
+      });
+      setEditingNoteIsNew(true);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.CREATE, 'timeEntries');
+      } catch {
+        setErrorMessage('Zeitbuchung konnte nicht gespeichert werden.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleDiscardTimer = () => {
+    if (!user) return;
+    setRunningTimer(null);
+    saveRunningTimer(user.uid, null);
+  };
+
+  // --- Notes & AI smoothing ---
   const handleUpdateEntryNote = async (entryId: string, note: string) => {
     if (!user) return;
     setIsBusy(true);
     setErrorMessage(null);
     try {
       await updateDoc(doc(db, 'timeEntries', entryId), {
-        note: note ? note.slice(0, 500) : deleteField(),
+        note: note ? note.slice(0, 4000) : deleteField(),
         updatedAt: Date.now(),
       });
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.UPDATE, `timeEntries/${entryId}`);
       } catch {
-        setErrorMessage('Notiz konnte nicht aktualisiert werden.');
+        setErrorMessage('Kommentar konnte nicht gespeichert werden.');
       }
     } finally {
       setIsBusy(false);
     }
+  };
+
+  const handlePolishWithAi = async (input: {
+    text: string;
+    projectName?: string;
+    categoryName?: string;
+  }): Promise<string> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      throw new Error('Bitte melde dich zuerst an.');
+    }
+    const idToken = await currentUser.getIdToken();
+    const res = await fetch('/api/polish-note', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      polishedText?: string;
+      error?: string;
+    };
+    if (!res.ok || !data.polishedText) {
+      throw new Error(data.error || 'KI-Glättung fehlgeschlagen.');
+    }
+    return data.polishedText;
   };
 
   const handleDeleteEntry = async (entryId: string) => {
@@ -525,43 +789,94 @@ export default function App() {
     }
   };
 
+  const isApproved = accessStatus === 'approved';
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Header */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          {/* Brand */}
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
               <Clock className="h-5 w-5" />
             </div>
             <div>
               <h1 className="text-base font-bold leading-tight text-slate-900">Zeitwerk</h1>
-              <p className="text-xs text-slate-500">Zeiterfassung für deine Projekte</p>
+              <p className="hidden text-xs text-slate-500 sm:block">
+                Zeiterfassung für deine Projekte
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          {/* Right controls: Header Menu Icons + Sync + Auth */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {isApproved && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsProjectsOpen(true)}
+                  title="Projekte verwalten"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700"
+                >
+                  <FolderKanban className="h-4 w-4 text-indigo-600" />
+                  <span className="hidden md:inline">Projekte</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsCategoriesOpen(true)}
+                  title="Kategorien konfigurieren"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700"
+                >
+                  <Tag className="h-4 w-4 text-indigo-600" />
+                  <span className="hidden md:inline">Kategorien</span>
+                </button>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setIsAccessOpen(true)}
+                    title="Google-Nutzer freigeben"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700"
+                  >
+                    <ShieldCheck className="h-4 w-4 text-indigo-600" />
+                    <span className="hidden md:inline">Freigaben</span>
+                  </button>
+                )}
+              </>
+            )}
+
             {/* Sync / Offline Badge */}
             {!isOnline ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200">
+              <span
+                title="Offline · Lokal aktiv"
+                className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200"
+              >
                 <WifiOff className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Offline · Lokal aktiv</span>
+                <span className="hidden lg:inline">Offline</span>
               </span>
             ) : hasPendingSync ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-3 py-1 text-xs font-medium text-sky-700 ring-1 ring-sky-200">
+              <span
+                title="Synchronisiere…"
+                className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 ring-1 ring-sky-200"
+              >
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                <span className="hidden sm:inline">Synchronisiere…</span>
+                <span className="hidden lg:inline">Sync…</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200">
+              <span
+                title="Synchronisiert"
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200"
+              >
                 <Wifi className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Synchronisiert</span>
+                <span className="hidden lg:inline">Online</span>
               </span>
             )}
 
             {/* Auth controls */}
             {authReady && user ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 pl-1">
                 {user.photoURL ? (
                   <img
                     src={user.photoURL}
@@ -574,17 +889,13 @@ export default function App() {
                     {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
                   </div>
                 )}
-                <span className="hidden max-w-36 truncate text-xs font-medium text-slate-700 md:inline">
-                  {user.displayName || user.email}
-                </span>
                 <button
                   type="button"
                   onClick={handleSignOut}
                   title="Abmelden"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Abmelden</span>
                 </button>
               </div>
             ) : (
@@ -602,7 +913,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
+      <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6">
         {/* Error Banner */}
         {errorMessage && (
           <div
@@ -640,7 +951,8 @@ export default function App() {
         {!user && showOpenBrowserLink && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900">
             <span>
-              Für die Google-Anmeldung kannst du die App auch direkt in einem eigenen Browser-Tab öffnen.
+              Für die Google-Anmeldung kannst du die App auch direkt in einem eigenen Browser-Tab
+              öffnen.
             </span>
             <a
               href={getStandaloneUrl()}
@@ -654,74 +966,151 @@ export default function App() {
           </div>
         )}
 
-        {/* Hero Start-Stop Timer */}
-        <TimerCard
-          activeProjects={activeProjects}
-          runningTimer={runningTimer}
-          selectedProjectId={selectedProjectId}
-          onSelectProject={setSelectedProjectId}
-          onStartTimer={handleStartTimer}
-          onStopAndBook={handleStopAndBook}
-          onDiscardTimer={handleDiscardTimer}
-          onUpdateRunningNote={handleUpdateRunningNote}
-          onOpenNewProject={() => setShowCreateForm(true)}
-          isOnline={isOnline}
-          isAuthenticated={Boolean(user)}
-          isBusy={isBusy}
-        />
-
-        {/* KPI Summary Row */}
-        <section aria-label="Zeitübersicht" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">Heute erfasst</p>
-            <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
-              {formatDurationCompact(todaySeconds)}
-            </p>
+        {/* Access Denied Gate for non-approved signed-in users */}
+        {user && accessStatus === 'checking' ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+            <RefreshCw className="mx-auto h-7 w-7 animate-spin text-indigo-600" />
+            <p className="mt-3 text-sm font-medium text-slate-700">Prüfe Zugriffsberechtigung…</p>
           </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">Diese Woche</p>
-            <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
-              {formatDurationCompact(weekSeconds)}
+        ) : user && accessStatus === 'denied' ? (
+          <section className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
+              <Lock className="h-6 w-6" />
+            </div>
+            <h2 className="mt-4 text-lg font-semibold text-slate-900">
+              Zugriff noch nicht freigegeben
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Du bist angemeldet als <span className="font-semibold text-slate-900">{user.email}</span>.
+              Diese App ist privat – bitte wende dich an den Administrator, um dein Google-Konto
+              freizuschalten.
             </p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">Gesamt erfasst</p>
-            <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
-              {formatDurationCompact(totalSeconds)}
-            </p>
-          </div>
-        </section>
-
-        {/* Main 2-column Workspace */}
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-4">
-            <ProjectsSidebar
-              projects={projects}
-              totalsByProject={totalsByProject}
-              selectedFilterProjectId={selectedFilterProjectId}
-              runningProjectId={runningTimer?.projectId || null}
-              showCreateForm={showCreateForm}
-              onToggleCreateForm={setShowCreateForm}
-              onSelectFilterProject={setSelectedFilterProjectId}
-              onCreateProject={handleCreateProject}
-              onCompleteProject={handleCompleteProject}
-              onReopenProject={handleReopenProject}
-              onDeleteProject={handleDeleteProject}
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="mt-6 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <LogOut className="h-4 w-4" />
+              Abmelden / Konto wechseln
+            </button>
+          </section>
+        ) : (
+          <>
+            {/* Hero Start-Stop Timer */}
+            <TimerCard
+              activeProjects={activeProjects}
+              categories={categories}
+              runningTimer={runningTimer}
+              selectedProjectId={selectedProjectId}
+              selectedCategoryId={selectedCategoryId}
+              onSelectProject={setSelectedProjectId}
+              onSelectCategory={setSelectedCategoryId}
+              onStartTimer={handleStartTimer}
+              onStopAndBook={handleStopAndBook}
+              onDiscardTimer={handleDiscardTimer}
+              onOpenProjectsModal={() => setIsProjectsOpen(true)}
+              onOpenCategoriesModal={() => setIsCategoriesOpen(true)}
+              isOnline={isOnline}
+              isAuthenticated={Boolean(user && isApproved)}
               isBusy={isBusy}
             />
-          </div>
-          <div className="lg:col-span-8">
+
+            {/* KPI Summary Row */}
+            <section aria-label="Zeitübersicht" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-slate-500">Heute erfasst</p>
+                <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
+                  {formatDurationCompact(todaySeconds)}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-slate-500">Diese Woche</p>
+                <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
+                  {formatDurationCompact(weekSeconds)}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-slate-500">Gesamt erfasst</p>
+                <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
+                  {formatDurationCompact(totalSeconds)}
+                </p>
+              </div>
+            </section>
+
+            {/* Full-width Filterable Time Entries */}
             <TimeEntriesList
               entries={entries}
+              projects={projects}
+              categories={categories}
               projectsById={projectsById}
-              selectedFilterProjectId={selectedFilterProjectId}
-              onUpdateEntryNote={handleUpdateEntryNote}
+              categoriesById={categoriesById}
+              filterProjectId={filterProjectId}
+              filterCategoryId={filterCategoryId}
+              onChangeFilterProject={setFilterProjectId}
+              onChangeFilterCategory={setFilterCategoryId}
+              onOpenNoteEditor={(entry) => {
+                setEditingNoteEntry(entry);
+                setEditingNoteIsNew(false);
+              }}
               onDeleteEntry={handleDeleteEntry}
               isBusy={isBusy}
             />
-          </div>
-        </div>
+          </>
+        )}
       </main>
+
+      {/* Modals */}
+      <ProjectsModal
+        isOpen={isProjectsOpen}
+        onClose={() => setIsProjectsOpen(false)}
+        projects={projects}
+        totalsByProject={totalsByProject}
+        runningProjectId={runningTimer?.projectId || null}
+        onCreateProject={handleCreateProject}
+        onCompleteProject={handleCompleteProject}
+        onReopenProject={handleReopenProject}
+        onDeleteProject={handleDeleteProject}
+        isBusy={isBusy}
+      />
+
+      <CategoriesModal
+        isOpen={isCategoriesOpen}
+        onClose={() => setIsCategoriesOpen(false)}
+        categories={categories}
+        onCreateCategory={handleCreateCategory}
+        onDeleteCategory={handleDeleteCategory}
+        isBusy={isBusy}
+      />
+
+      {isAdmin && (
+        <AccessControlModal
+          isOpen={isAccessOpen}
+          onClose={() => setIsAccessOpen(false)}
+          allowedUsers={allowedUsers}
+          onGrantAccess={handleGrantAccess}
+          onRevokeAccess={handleRevokeAccess}
+          isBusy={isBusy}
+        />
+      )}
+
+      <NoteEditorModal
+        entry={editingNoteEntry}
+        project={editingNoteEntry ? projectsById[editingNoteEntry.projectId] : undefined}
+        category={
+          editingNoteEntry?.categoryId
+            ? categoriesById[editingNoteEntry.categoryId]
+            : undefined
+        }
+        isNewBooking={editingNoteIsNew}
+        isOnline={isOnline}
+        onSave={handleUpdateEntryNote}
+        onPolishWithAi={handlePolishWithAi}
+        onClose={() => {
+          setEditingNoteEntry(null);
+          setEditingNoteIsNew(false);
+        }}
+        isBusy={isBusy}
+      />
     </div>
   );
 }

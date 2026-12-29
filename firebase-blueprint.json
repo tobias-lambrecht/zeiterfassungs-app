@@ -1,5 +1,32 @@
 {
   "entities": {
+    "AllowedUser": {
+      "title": "AllowedUser",
+      "description": "A Google email address explicitly approved by the administrator to access the app.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Lowercased Google email address matching the document ID.",
+          "maxLength": 320
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "Email address of the administrator who granted access.",
+          "maxLength": 320
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note about the approved person.",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation timestamp in Unix milliseconds."
+        }
+      },
+      "required": ["email", "addedBy", "createdAt"]
+    },
     "Project": {
       "title": "Project",
       "description": "A user-owned project to track time against, which can be active or completed.",
@@ -46,9 +73,41 @@
       },
       "required": ["ownerId", "name", "color", "status", "createdAt", "updatedAt"]
     },
+    "Category": {
+      "title": "Category",
+      "description": "A user-configured activity category for classifying tracked time.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the category owner.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the category.",
+          "maxLength": 80
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color code for visual grouping.",
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation timestamp in Unix milliseconds."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Last update timestamp in Unix milliseconds."
+        }
+      },
+      "required": ["ownerId", "name", "color", "createdAt", "updatedAt"]
+    },
     "TimeEntry": {
       "title": "TimeEntry",
-      "description": "A tracked time booking linked to a project.",
+      "description": "A tracked time booking linked to a project and optional category.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -66,10 +125,20 @@
           "description": "Snapshot of the project name at booking time.",
           "maxLength": 100
         },
+        "categoryId": {
+          "type": "string",
+          "description": "Optional document ID of the associated category.",
+          "maxLength": 128
+        },
+        "categoryName": {
+          "type": "string",
+          "description": "Optional snapshot of the category name at booking time.",
+          "maxLength": 80
+        },
         "note": {
           "type": "string",
-          "description": "Optional description of the work performed.",
-          "maxLength": 500
+          "description": "Optional full-text comment describing the work performed.",
+          "maxLength": 4000
         },
         "startTime": {
           "type": "number",
@@ -105,13 +174,21 @@
     }
   },
   "firestore": {
+    "/allowedUsers/{emailId}": {
+      "schema": "AllowedUser",
+      "description": "Allowlist of Google email addresses approved by the administrator."
+    },
     "/projects/{projectId}": {
       "schema": "Project",
-      "description": "Projects created by users for time tracking."
+      "description": "Projects created by approved users for time tracking."
+    },
+    "/categories/{categoryId}": {
+      "schema": "Category",
+      "description": "Activity categories configured by approved users."
     },
     "/timeEntries/{entryId}": {
       "schema": "TimeEntry",
-      "description": "Time bookings recorded via the Start-Stop timer or manual adjustment."
+      "description": "Time bookings recorded via the Start-Stop timer."
     }
   }
 }

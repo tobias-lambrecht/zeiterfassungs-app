@@ -1,9 +1,35 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initializeApp, getApps } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const firebaseConfig = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf-8'),
+);
+
+const ADMIN_EMAIL = 'tobias.lambrecht82@googlemail.com';
+const LOCATION = process.env.GOOGLE_CLOUD_LOCATION || 'us-east1';
+
+const adminApp =
+  getApps().length > 0
+    ? getApps()[0]
+    : initializeApp({ projectId: firebaseConfig.projectId });
+
+const adminAuth = getAuth(adminApp);
+const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+
+const genai = new GoogleGenAI({
+  vertexai: true,
+  project: firebaseConfig.projectId,
+  location: LOCATION,
+});
 
 const app = express();
 const PORT = Number(process.env.PORT) || 8080;
@@ -11,6 +37,7 @@ const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
 const distDir = path.join(__dirname, 'dist');
 
 app.disable('x-powered-by');
+app.use(express.json({ limit: '64kb' }));
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -20,6 +47,89 @@ app.use((_req, res, next) => {
 
 app.get('/healthz', (_req, res) => {
   res.status(200).json({ status: 'ok' });
+});
+
+async function isApprovedEmail(email, emailVerified) {
+  if (!email || !emailVerified) return false;
+  const normalized = email.trim().toLowerCase();
+  if (normalized === ADMIN_EMAIL) return true;
+  const snap = await adminDb.collection('allowedUsers').doc(normalized).get();
+  return snap.exists;
+}
+
+app.post('/api/polish-note', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return res.status(401).json({ error: 'Anmeldung erforderlich.' });
+    }
+
+    let decoded;
+    try {
+      decoded = await adminAuth.verifyIdToken(token);
+    } catch {
+      return res.status(401).json({ error: 'Ungültige oder abgelaufene Sitzung.' });
+    }
+
+    const approved = await isApprovedEmail(decoded.email, decoded.email_verified);
+    if (!approved) {
+      return res.status(403).json({ error: 'Dein Konto ist für diese App nicht freigegeben.' });
+    }
+
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const projectName =
+      typeof req.body?.projectName === 'string' ? req.body.projectName.trim().slice(0, 100) : '';
+    const categoryName =
+      typeof req.body?.categoryName === 'string' ? req.body.categoryName.trim().slice(0, 80) : '';
+
+    if (!rawText) {
+      return res.status(400).json({ error: 'Bitte gib zuerst einen Text ein oder diktiere ihn.' });
+    }
+    if (rawText.length > 4000) {
+      return res.status(400).json({ error: 'Der Text darf maximal 4000 Zeichen lang sein.' });
+    }
+
+    const contextLine = [
+      projectName ? `Projekt: ${projectName}` : '',
+      categoryName ? `Kategorie: ${categoryName}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const prompt = [
+      'Du bist ein präziser Assistent für Arbeitszeit-Tätigkeitsberichte auf Deutsch.',
+      'Glätte den folgenden diktierten oder schnell getippten Kommentar:',
+      '- Korrigiere Rechtschreibung, Grammatik und Zeichensetzung.',
+      '- Entferne Füllwörter, Wiederholungen und Versprecher.',
+      '- Formuliere klar, professionell und kompakt in der gleichen Sprache (Deutsch).',
+      '- Erfinde KEINE neuen Fakten oder Details.',
+      '- Gib ausschließlich den geglätteten Text zurück, ohne Einleitung oder Anführungszeichen.',
+      contextLine ? `\nKontext: ${contextLine}` : '',
+      `\nOriginaltext:\n${rawText}`,
+    ].join('\n');
+
+    const response = await genai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: prompt,
+      config: {
+        temperature: 0.2,
+        maxOutputTokens: 1024,
+      },
+    });
+
+    const polishedText = (response.text || '').trim();
+    if (!polishedText) {
+      return res.status(502).json({ error: 'KI konnte keinen geglätteten Text erzeugen.' });
+    }
+
+    return res.status(200).json({ polishedText });
+  } catch (err) {
+    console.error('Error in /api/polish-note:', err);
+    return res.status(500).json({
+      error: 'KI-Glättung ist momentan nicht verfügbar. Bitte später erneut versuchen.',
+    });
+  }
 });
 
 app.use(

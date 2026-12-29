@@ -1,6 +1,11 @@
 rules_version = '2';
 
 // Assumed Data Model:
+// - Collection /allowedUsers/{emailId}:
+//     email: string (required, lowercased email matching doc ID, <= 320)
+//     addedBy: string (required, admin email, <= 320)
+//     note: string (optional, 0..200)
+//     createdAt: number (required, > 0)
 // - Collection /projects/{projectId}:
 //     ownerId: string (required, immutable, 1..128)
 //     name: string (required, 1..100)
@@ -10,11 +15,19 @@ rules_version = '2';
 //     createdAt: number (required, immutable, > 0)
 //     updatedAt: number (required, >= createdAt)
 //     completedAt: number (optional, only when status == 'completed', >= createdAt)
+// - Collection /categories/{categoryId}:
+//     ownerId: string (required, immutable, 1..128)
+//     name: string (required, 1..80)
+//     color: string (required, hex #RRGGBB, length 7)
+//     createdAt: number (required, immutable, > 0)
+//     updatedAt: number (required, >= createdAt)
 // - Collection /timeEntries/{entryId}:
 //     ownerId: string (required, immutable, 1..128)
 //     projectId: string (required, immutable, 1..128, must reference caller-owned project on create)
 //     projectName: string (required, 1..100)
-//     note: string (optional, 0..500)
+//     categoryId: string (optional, immutable, 1..128, must reference caller-owned category on create)
+//     categoryName: string (optional, immutable, 1..80, paired with categoryId)
+//     note: string (optional, 0..4000)
 //     startTime: number (required, immutable, > 0)
 //     endTime: number (required, immutable, >= startTime)
 //     durationSeconds: number (required, immutable, 1..604800)
@@ -22,21 +35,36 @@ rules_version = '2';
 //     updatedAt: number (required, >= createdAt)
 //
 // Access Matrix:
+// - /allowedUsers/{emailId}:
+//     get: admin OR authenticated verified user reading their own lowercased emailId
+//     list, create, update, delete: admin only (tobias.lambrecht82@googlemail.com, email_verified == true)
 // - /projects/{projectId}:
-//     get, list: authenticated owner (resource.data.ownerId == request.auth.uid)
-//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid, status == 'active')
-//     update: authenticated owner (mutable: name, description, color, status, completedAt, updatedAt)
-//     delete: authenticated owner
+//     get, list, create, update, delete: approved user (admin or in /allowedUsers) AND owner
+// - /categories/{categoryId}:
+//     get, list, create, update, delete: approved user AND owner
 // - /timeEntries/{entryId}:
-//     get, list: authenticated owner (resource.data.ownerId == request.auth.uid)
-//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid, projectId owned by caller)
-//     update: authenticated owner (mutable: projectName, note, updatedAt)
-//     delete: authenticated owner
+//     get, list, create, update, delete: approved user AND owner
 
 service cloud.firestore {
   match /databases/{database}/documents {
     function isAuthenticated() {
       return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'tobias.lambrecht82@googlemail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isApprovedUser() {
+      return isAdmin()
+        || (
+          isAuthenticated()
+          && request.auth.token.email_verified == true
+          && request.auth.token.email is string
+          && exists(/databases/$(database)/documents/allowedUsers/$(request.auth.token.email.lower()))
+        );
     }
 
     function isDocOwner() {
@@ -51,10 +79,29 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 320
+        && email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$');
+    }
+
     function isValidColor(color) {
       return color is string
         && color.size() == 7
         && color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidAllowedUser(data, emailId) {
+      return data.keys().hasAll(['email', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'addedBy', 'note', 'createdAt'])
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && data.email == emailId
+        && data.addedBy == 'tobias.lambrecht82@googlemail.com'
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && data.createdAt is number
+        && data.createdAt > 0;
     }
 
     function isValidProject(data) {
@@ -79,6 +126,22 @@ service cloud.firestore {
         );
     }
 
+    function isValidCategory(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && isValidColor(data.color)
+        && data.createdAt is number
+        && data.createdAt > 0
+        && data.updatedAt is number
+        && data.updatedAt >= data.createdAt;
+    }
+
     function ownsProject(projectId) {
       return projectId is string
         && projectId.size() >= 1
@@ -87,9 +150,17 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
     }
 
+    function ownsCategory(categoryId) {
+      return categoryId is string
+        && categoryId.size() >= 1
+        && categoryId.size() <= 128
+        && exists(/databases/$(database)/documents/categories/$(categoryId))
+        && get(/databases/$(database)/documents/categories/$(categoryId)).data.ownerId == request.auth.uid;
+    }
+
     function isValidTimeEntry(data) {
       return data.keys().hasAll(['ownerId', 'projectId', 'projectName', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'projectId', 'projectName', 'note', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'projectName', 'categoryId', 'categoryName', 'note', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
         && data.ownerId is string
         && data.ownerId.size() >= 1
         && data.ownerId.size() <= 128
@@ -99,7 +170,20 @@ service cloud.firestore {
         && data.projectName is string
         && data.projectName.size() >= 1
         && data.projectName.size() <= 100
-        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && (
+          (!('categoryId' in data) && !('categoryName' in data))
+          || (
+            'categoryId' in data
+            && 'categoryName' in data
+            && data.categoryId is string
+            && data.categoryId.size() >= 1
+            && data.categoryId.size() <= 128
+            && data.categoryName is string
+            && data.categoryName.size() >= 1
+            && data.categoryName.size() <= 80
+          )
+        )
+        && (!('note' in data) || (data.note is string && data.note.size() <= 4000))
         && data.startTime is number
         && data.startTime > 0
         && data.endTime is number
@@ -113,26 +197,56 @@ service cloud.firestore {
         && data.updatedAt >= data.createdAt;
     }
 
+    match /allowedUsers/{emailId} {
+      allow get: if isAdmin()
+        || (
+          isAuthenticated()
+          && request.auth.token.email_verified == true
+          && request.auth.token.email is string
+          && request.auth.token.email.lower() == emailId
+        );
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidAllowedUser(request.resource.data, emailId);
+      allow delete: if isAdmin();
+    }
+
     match /projects/{projectId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc()
+      allow get, list: if isApprovedUser() && isDocOwner();
+      allow create: if isApprovedUser()
+        && isCreatingOwnDoc()
         && isValidProject(request.resource.data)
         && request.resource.data.status == 'active';
-      allow update: if isDocOwner()
+      allow update: if isApprovedUser()
+        && isDocOwner()
         && isValidProject(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
-      allow delete: if isDocOwner();
+      allow delete: if isApprovedUser() && isDocOwner();
+    }
+
+    match /categories/{categoryId} {
+      allow get, list: if isApprovedUser() && isDocOwner();
+      allow create: if isApprovedUser()
+        && isCreatingOwnDoc()
+        && isValidCategory(request.resource.data);
+      allow update: if isApprovedUser()
+        && isDocOwner()
+        && isValidCategory(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+      allow delete: if isApprovedUser() && isDocOwner();
     }
 
     match /timeEntries/{entryId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc()
+      allow get, list: if isApprovedUser() && isDocOwner();
+      allow create: if isApprovedUser()
+        && isCreatingOwnDoc()
         && isValidTimeEntry(request.resource.data)
-        && ownsProject(request.resource.data.projectId);
-      allow update: if isDocOwner()
+        && ownsProject(request.resource.data.projectId)
+        && (!('categoryId' in request.resource.data) || ownsCategory(request.resource.data.categoryId));
+      allow update: if isApprovedUser()
+        && isDocOwner()
         && isValidTimeEntry(request.resource.data)
-        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'startTime', 'endTime', 'durationSeconds', 'createdAt']);
-      allow delete: if isDocOwner();
+        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'categoryId', 'categoryName', 'startTime', 'endTime', 'durationSeconds', 'createdAt']);
+      allow delete: if isApprovedUser() && isDocOwner();
     }
 
     match /{document=**} {

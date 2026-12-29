@@ -10,3 +10,5 @@ coverage/
 *.map
 *.d.ts
 *.tsbuildinfo
+
+tobias-lambrecht/
