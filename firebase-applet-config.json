@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyBedYSLkBXjEa1H3NaOLoPKuDF_NYc-ePQ",
+  "appId": "1:471249238463:web:7c71a1639f63068352890a",
+  "authDomain": "zeiterfassung-app-2026.firebaseapp.com",
+  "messagingSenderId": "471249238463",
+  "projectId": "zeiterfassung-app-2026",
+  "projectNumber": "471249238463",
+  "storageBucket": "zeiterfassung-app-2026.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "zeiterfassung-db"
+}

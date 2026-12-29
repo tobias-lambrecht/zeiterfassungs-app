@@ -1,0 +1,142 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection /projects/{projectId}:
+//     ownerId: string (required, immutable, 1..128)
+//     name: string (required, 1..100)
+//     description: string (optional, 0..500)
+//     color: string (required, hex #RRGGBB, length 7)
+//     status: string (required, 'active' | 'completed')
+//     createdAt: number (required, immutable, > 0)
+//     updatedAt: number (required, >= createdAt)
+//     completedAt: number (optional, only when status == 'completed', >= createdAt)
+// - Collection /timeEntries/{entryId}:
+//     ownerId: string (required, immutable, 1..128)
+//     projectId: string (required, immutable, 1..128, must reference caller-owned project on create)
+//     projectName: string (required, 1..100)
+//     note: string (optional, 0..500)
+//     startTime: number (required, immutable, > 0)
+//     endTime: number (required, immutable, >= startTime)
+//     durationSeconds: number (required, immutable, 1..604800)
+//     createdAt: number (required, immutable, > 0)
+//     updatedAt: number (required, >= createdAt)
+//
+// Access Matrix:
+// - /projects/{projectId}:
+//     get, list: authenticated owner (resource.data.ownerId == request.auth.uid)
+//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid, status == 'active')
+//     update: authenticated owner (mutable: name, description, color, status, completedAt, updatedAt)
+//     delete: authenticated owner
+// - /timeEntries/{entryId}:
+//     get, list: authenticated owner (resource.data.ownerId == request.auth.uid)
+//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid, projectId owned by caller)
+//     update: authenticated owner (mutable: projectName, note, updatedAt)
+//     delete: authenticated owner
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function isCreatingOwnDoc() {
+      return isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidColor(color) {
+      return color is string
+        && color.size() == 7
+        && color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'color', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'description', 'color', 'status', 'createdAt', 'updatedAt', 'completedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && isValidColor(data.color)
+        && (data.status == 'active' || data.status == 'completed')
+        && data.createdAt is number
+        && data.createdAt > 0
+        && data.updatedAt is number
+        && data.updatedAt >= data.createdAt
+        && (
+          (data.status == 'active' && !('completedAt' in data))
+          || (data.status == 'completed' && 'completedAt' in data && data.completedAt is number && data.completedAt >= data.createdAt)
+        );
+    }
+
+    function ownsProject(projectId) {
+      return projectId is string
+        && projectId.size() >= 1
+        && projectId.size() <= 128
+        && exists(/databases/$(database)/documents/projects/$(projectId))
+        && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidTimeEntry(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'projectName', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'projectName', 'note', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.projectId is string
+        && data.projectId.size() >= 1
+        && data.projectId.size() <= 128
+        && data.projectName is string
+        && data.projectName.size() >= 1
+        && data.projectName.size() <= 100
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.startTime is number
+        && data.startTime > 0
+        && data.endTime is number
+        && data.endTime >= data.startTime
+        && data.durationSeconds is number
+        && data.durationSeconds >= 1
+        && data.durationSeconds <= 604800
+        && data.createdAt is number
+        && data.createdAt > 0
+        && data.updatedAt is number
+        && data.updatedAt >= data.createdAt;
+    }
+
+    match /projects/{projectId} {
+      allow get, list: if isDocOwner();
+      allow create: if isCreatingOwnDoc()
+        && isValidProject(request.resource.data)
+        && request.resource.data.status == 'active';
+      allow update: if isDocOwner()
+        && isValidProject(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+      allow delete: if isDocOwner();
+    }
+
+    match /timeEntries/{entryId} {
+      allow get, list: if isDocOwner();
+      allow create: if isCreatingOwnDoc()
+        && isValidTimeEntry(request.resource.data)
+        && ownsProject(request.resource.data.projectId);
+      allow update: if isDocOwner()
+        && isValidTimeEntry(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'startTime', 'endTime', 'durationSeconds', 'createdAt']);
+      allow delete: if isDocOwner();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

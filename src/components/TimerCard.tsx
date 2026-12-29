@@ -1,0 +1,230 @@
+import { useEffect, useState } from 'react';
+import { Play, Square, Trash2, Plus, Clock, WifiOff } from 'lucide-react';
+import type { Project, RunningTimer } from '../types';
+import { formatTimerDisplay, formatTimeOfDay } from '../utils/time';
+
+interface TimerCardProps {
+  activeProjects: Project[];
+  runningTimer: RunningTimer | null;
+  selectedProjectId: string;
+  onSelectProject: (projectId: string) => void;
+  onStartTimer: (projectId: string, note: string) => Promise<void>;
+  onStopAndBook: (note: string) => Promise<void>;
+  onDiscardTimer: () => void;
+  onUpdateRunningNote: (note: string) => void;
+  onOpenNewProject: () => void;
+  isOnline: boolean;
+  isAuthenticated: boolean;
+  isBusy: boolean;
+}
+
+export function TimerCard({
+  activeProjects,
+  runningTimer,
+  selectedProjectId,
+  onSelectProject,
+  onStartTimer,
+  onStopAndBook,
+  onDiscardTimer,
+  onUpdateRunningNote,
+  onOpenNewProject,
+  isOnline,
+  isAuthenticated,
+  isBusy,
+}: TimerCardProps) {
+  const [draftNote, setDraftNote] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!runningTimer) return;
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(interval);
+  }, [runningTimer]);
+
+  const elapsedSeconds = runningTimer
+    ? Math.max(0, Math.floor((nowMs - runningTimer.startTime) / 1000))
+    : 0;
+
+  useEffect(() => {
+    if (runningTimer) {
+      document.title = `${formatTimerDisplay(elapsedSeconds)} · ${runningTimer.projectName} — Zeitwerk`;
+    } else {
+      document.title = 'Zeitwerk — Zeiterfassung';
+    }
+    return () => {
+      document.title = 'Zeitwerk — Zeiterfassung';
+    };
+  }, [runningTimer, elapsedSeconds]);
+
+  const activeProjectForTimer = runningTimer
+    ? activeProjects.find((p) => p.id === runningTimer.projectId)
+    : activeProjects.find((p) => p.id === selectedProjectId);
+
+  const handleStart = async () => {
+    const targetId = selectedProjectId || activeProjects[0]?.id || '';
+    await onStartTimer(targetId, draftNote.trim());
+    setDraftNote('');
+  };
+
+  const handleStop = async () => {
+    if (!runningTimer) return;
+    await onStopAndBook(runningTimer.note);
+  };
+
+  return (
+    <section
+      aria-label="Start-Stopp-Timer"
+      className={`rounded-2xl border bg-white p-6 shadow-sm transition-colors ${
+        runningTimer ? 'border-indigo-300 ring-2 ring-indigo-100' : 'border-slate-200'
+      }`}
+    >
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+        {/* Left: Status & Live Clock */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2.5">
+            {runningTimer ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-600" />
+                Läuft seit {formatTimeOfDay(runningTimer.startTime)} Uhr
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+                <Clock className="h-3.5 w-3.5" />
+                Bereit zur Erfassung
+              </span>
+            )}
+
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
+                <WifiOff className="h-3 w-3" />
+                Offline-Modus aktiv
+              </span>
+            )}
+          </div>
+
+          <div
+            className={`font-mono-timer text-5xl font-bold tracking-tight sm:text-6xl ${
+              runningTimer ? 'text-slate-900' : 'text-slate-400'
+            }`}
+          >
+            {formatTimerDisplay(elapsedSeconds)}
+          </div>
+
+          {runningTimer && (
+            <div className="flex items-center gap-2 text-sm font-medium text-slate-700">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: activeProjectForTimer?.color || '#4f46e5' }}
+              />
+              <span>Projekt: {runningTimer.projectName}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Controls */}
+        <div className="flex flex-1 flex-col gap-3 lg:max-w-xl">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Project selector */}
+            <div className="flex flex-col gap-1">
+              <label htmlFor="timer-project" className="text-xs font-medium text-slate-600">
+                Projekt
+              </label>
+              {runningTimer ? (
+                <div className="flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium text-slate-800">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: activeProjectForTimer?.color || '#4f46e5' }}
+                  />
+                  <span className="truncate">{runningTimer.projectName}</span>
+                </div>
+              ) : activeProjects.length > 0 ? (
+                <select
+                  id="timer-project"
+                  value={selectedProjectId || activeProjects[0]?.id || ''}
+                  onChange={(e) => onSelectProject(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                >
+                  {activeProjects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenNewProject}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 text-sm font-medium text-slate-700 hover:border-indigo-400 hover:bg-indigo-50/50 hover:text-indigo-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  Erstes Projekt anlegen
+                </button>
+              )}
+            </div>
+
+            {/* Activity note */}
+            <div className="flex flex-col gap-1">
+              <label htmlFor="timer-note" className="text-xs font-medium text-slate-600">
+                Tätigkeit / Notiz (optional)
+              </label>
+              <input
+                id="timer-note"
+                type="text"
+                maxLength={500}
+                placeholder="Woran arbeitest du gerade?"
+                value={runningTimer ? runningTimer.note : draftNote}
+                onChange={(e) => {
+                  if (runningTimer) {
+                    onUpdateRunningNote(e.target.value);
+                  } else {
+                    setDraftNote(e.target.value);
+                  }
+                }}
+                className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            {!runningTimer ? (
+              <button
+                type="button"
+                disabled={isBusy || (isAuthenticated && activeProjects.length === 0)}
+                onClick={handleStart}
+                className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                {isAuthenticated ? 'Timer starten' : 'Anmelden & Timer starten'}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleStop}
+                  className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Square className="h-4 w-4 fill-current" />
+                  Stopp &amp; Zeit buchen
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={onDiscardTimer}
+                  title="Laufenden Timer verwerfen"
+                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Verwerfen
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

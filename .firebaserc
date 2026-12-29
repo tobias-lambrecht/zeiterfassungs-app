@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "zeiterfassung-app-2026",
+    "production": "zeiterfassung-app-2026"
+  }
+}

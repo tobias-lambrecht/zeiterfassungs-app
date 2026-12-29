@@ -1,0 +1,117 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "A user-owned project to track time against, which can be active or completed.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the project owner.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the project.",
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional short description of the project.",
+          "maxLength": 500
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color code for visual grouping.",
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle status of the project: active or completed.",
+          "enum": ["active", "completed"]
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation timestamp in Unix milliseconds."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Last update timestamp in Unix milliseconds."
+        },
+        "completedAt": {
+          "type": "number",
+          "description": "Completion timestamp in Unix milliseconds, or omitted when active."
+        }
+      },
+      "required": ["ownerId", "name", "color", "status", "createdAt", "updatedAt"]
+    },
+    "TimeEntry": {
+      "title": "TimeEntry",
+      "description": "A tracked time booking linked to a project.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the entry owner.",
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Document ID of the associated project.",
+          "maxLength": 128
+        },
+        "projectName": {
+          "type": "string",
+          "description": "Snapshot of the project name at booking time.",
+          "maxLength": 100
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional description of the work performed.",
+          "maxLength": 500
+        },
+        "startTime": {
+          "type": "number",
+          "description": "Start timestamp in Unix milliseconds."
+        },
+        "endTime": {
+          "type": "number",
+          "description": "End timestamp in Unix milliseconds."
+        },
+        "durationSeconds": {
+          "type": "number",
+          "description": "Tracked duration in whole seconds."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation timestamp in Unix milliseconds."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Last update timestamp in Unix milliseconds."
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectId",
+        "projectName",
+        "startTime",
+        "endTime",
+        "durationSeconds",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": "Project",
+      "description": "Projects created by users for time tracking."
+    },
+    "/timeEntries/{entryId}": {
+      "schema": "TimeEntry",
+      "description": "Time bookings recorded via the Start-Stop timer or manual adjustment."
+    }
+  }
+}
