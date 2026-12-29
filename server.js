@@ -15,7 +15,6 @@ const firebaseConfig = JSON.parse(
 );
 
 const ADMIN_EMAIL = 'tobias.lambrecht82@googlemail.com';
-const LOCATION = process.env.GOOGLE_CLOUD_LOCATION || 'us-east1';
 
 const adminApp =
   getApps().length > 0
@@ -25,11 +24,8 @@ const adminApp =
 const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
-const genai = new GoogleGenAI({
-  vertexai: true,
-  project: firebaseConfig.projectId,
-  location: LOCATION,
-});
+const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
+const genai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
 
 const app = express();
 const PORT = Number(process.env.PORT) || 8080;
