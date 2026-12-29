@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import {
   Download,
+  FileSpreadsheet,
   Trash2,
   MessageSquareText,
   Mic,
@@ -11,6 +12,7 @@ import {
 import type { Category, Project, TimeEntry } from '../types';
 import {
   exportEntriesToCsv,
+  exportEntriesToExcel,
   formatDayHeading,
   formatDurationCompact,
   formatTimeOfDay,
@@ -147,14 +149,26 @@ export function TimeEntriesList({
           )}
 
           {filteredEntries.length > 0 && (
-            <button
-              type="button"
-              onClick={() => exportEntriesToCsv(filteredEntries)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              CSV
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => exportEntriesToCsv(filteredEntries)}
+                title="Gefilterte Zeiten als CSV herunterladen"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => exportEntriesToExcel(filteredEntries)}
+                title="Gefilterte Zeiten als Excel-Datei (.xlsx) herunterladen"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100/70"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                Excel
+              </button>
+            </>
           )}
         </div>
       </div>

@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import type { TimeEntry } from '../types';
 
 export function formatTimerDisplay(totalSeconds: number): string {
@@ -61,8 +62,7 @@ export function exportEntriesToCsv(entries: TimeEntry[]): void {
     'Datum',
     'Start',
     'Ende',
-    'Dauer (Minuten)',
-    'Dauer (HH:MM:SS)',
+    'Dauer (Std.)',
     'Projekt',
     'Kategorie',
     'Kommentar',
@@ -73,14 +73,12 @@ export function exportEntriesToCsv(entries: TimeEntry[]): void {
     const dateStr = new Intl.DateTimeFormat('de-DE').format(new Date(entry.startTime));
     const startStr = formatTimeOfDay(entry.startTime);
     const endStr = formatTimeOfDay(entry.endTime);
-    const minutesStr = (entry.durationSeconds / 60).toFixed(2).replace('.', ',');
-    const hmsStr = formatTimerDisplay(entry.durationSeconds);
+    const hoursStr = (entry.durationSeconds / 3600).toFixed(2).replace('.', ',');
     return [
       escapeCsv(dateStr),
       escapeCsv(startStr),
       escapeCsv(endStr),
-      escapeCsv(minutesStr),
-      escapeCsv(hmsStr),
+      escapeCsv(hoursStr),
       escapeCsv(entry.projectName || 'Ohne Projekt'),
       escapeCsv(entry.categoryName || ''),
       escapeCsv(entry.note || ''),
@@ -97,4 +95,31 @@ export function exportEntriesToCsv(entries: TimeEntry[]): void {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+export function exportEntriesToExcel(entries: TimeEntry[]): void {
+  const rows = entries.map((entry) => ({
+    Datum: new Intl.DateTimeFormat('de-DE').format(new Date(entry.startTime)),
+    Start: formatTimeOfDay(entry.startTime),
+    Ende: formatTimeOfDay(entry.endTime),
+    'Dauer (Std.)': Number((entry.durationSeconds / 3600).toFixed(2)),
+    Projekt: entry.projectName || 'Ohne Projekt',
+    Kategorie: entry.categoryName || '',
+    Kommentar: entry.note || '',
+  }));
+
+  const worksheet = XLSX.utils.json_to_sheet(rows);
+  worksheet['!cols'] = [
+    { wch: 12 },
+    { wch: 8 },
+    { wch: 8 },
+    { wch: 13 },
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 48 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Gebuchte Zeiten');
+  XLSX.writeFile(workbook, `zeitwerk-export-${getDayKey(Date.now())}.xlsx`);
 }
