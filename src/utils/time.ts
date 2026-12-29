@@ -14,6 +14,11 @@ export function formatDurationCompact(totalSeconds: number): string {
   return `${hours.toFixed(2).replace('.', ',')} Std.`;
 }
 
+export function formatDurationHoursNumber(totalSeconds: number): string {
+  const hours = Math.max(0, totalSeconds) / 3600;
+  return hours.toFixed(2).replace('.', ',');
+}
+
 export function formatSignedHours(hours: number): string {
   const sign = hours > 0.004 ? '+' : hours < -0.004 ? '-' : '';
   return `${sign}${Math.abs(hours).toFixed(2).replace('.', ',')} Std.`;

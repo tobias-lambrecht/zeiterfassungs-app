@@ -100,141 +100,7 @@ export function TimerCard({
 
   return (
     <section aria-label="Zeiterfassung" className="flex flex-col gap-4">
-      {/* Start New Timer Card (always available so unlimited parallel timers can be started) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-              <Clock className="h-3.5 w-3.5 text-indigo-600" />
-              {runningTimers.length === 0
-                ? 'Neue Zeiterfassung starten'
-                : `Weitere Zeiterfassung starten (${runningTimers.length} aktiv)`}
-            </span>
-            {!isOnline && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
-                <WifiOff className="h-3 w-3" />
-                Offline-Modus aktiv
-              </span>
-            )}
-          </div>
-
-          {selectedCategory && (selectedCategory.trackPauses || selectedCategory.legalSmoothing) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {selectedCategory.trackPauses && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                  <Coffee className="h-3 w-3" />
-                  Pausen-Protokoll
-                </span>
-              )}
-              {selectedCategory.legalSmoothing && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
-                  <Scale className="h-3 w-3" />
-                  ArbZG-Glättung
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          {/* Project selector */}
-          <div className="flex flex-1 flex-col gap-1">
-            <div className="flex items-center justify-between">
-              <label htmlFor="timer-project" className="text-xs font-medium text-slate-600">
-                Projekt (optional)
-              </label>
-              {isAuthenticated && (
-                <button
-                  type="button"
-                  onClick={onOpenProjectsModal}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline"
-                >
-                  <FolderKanban className="h-3 w-3" />
-                  Verwalten
-                </button>
-              )}
-            </div>
-            <select
-              id="timer-project"
-              value={selectedProjectId}
-              onChange={(e) => onSelectProject(e.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-            >
-              <option value="">Ohne Projekt</option>
-              {activeProjects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Category selector */}
-          <div className="flex flex-1 flex-col gap-1">
-            <div className="flex items-center justify-between">
-              <label htmlFor="timer-category" className="text-xs font-medium text-slate-600">
-                Kategorie (optional)
-              </label>
-              {isAuthenticated && (
-                <button
-                  type="button"
-                  onClick={onOpenCategoriesModal}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline"
-                >
-                  <Tag className="h-3 w-3" />
-                  Konfigurieren
-                </button>
-              )}
-            </div>
-            <select
-              id="timer-category"
-              value={selectedCategoryId}
-              onChange={(e) => onSelectCategory(e.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-            >
-              <option value="">Ohne Kategorie</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Start button */}
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={handleStart}
-            aria-label={
-              runningTimers.length > 0
-                ? 'Weitere Zeiterfassung starten'
-                : isAuthenticated
-                  ? 'Timer starten'
-                  : 'Anmelden und Timer starten'
-            }
-            title={
-              runningTimers.length > 0
-                ? 'Parallelen Timer starten'
-                : isAuthenticated
-                  ? 'Timer starten'
-                  : 'Anmelden & Timer starten'
-            }
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-          >
-            {runningTimers.length > 0 ? (
-              <>
-                <Plus className="h-4 w-4" />
-                <Play className="h-4 w-4 fill-current" />
-              </>
-            ) : (
-              <Play className="h-5 w-5 fill-current" />
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Active Running Timers */}
+      {/* Active Running Timers (always shown above the new-timer form) */}
       {runningTimers.length > 0 && (
         <div
           className={`grid grid-cols-1 gap-3 ${
@@ -425,6 +291,140 @@ export function TimerCard({
           })}
         </div>
       )}
+
+      {/* Start New Timer Card (always available below running timers) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
+              <Clock className="h-3.5 w-3.5 text-indigo-600" />
+              {runningTimers.length === 0
+                ? 'Neue Zeiterfassung starten'
+                : `Weitere Zeiterfassung starten (${runningTimers.length} aktiv)`}
+            </span>
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
+                <WifiOff className="h-3 w-3" />
+                Offline-Modus aktiv
+              </span>
+            )}
+          </div>
+
+          {selectedCategory && (selectedCategory.trackPauses || selectedCategory.legalSmoothing) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedCategory.trackPauses && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                  <Coffee className="h-3 w-3" />
+                  Pausen-Protokoll
+                </span>
+              )}
+              {selectedCategory.legalSmoothing && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                  <Scale className="h-3 w-3" />
+                  ArbZG-Glättung
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          {/* Project selector */}
+          <div className="flex flex-1 flex-col gap-1">
+            <div className="flex items-center justify-between">
+              <label htmlFor="timer-project" className="text-xs font-medium text-slate-600">
+                Projekt (optional)
+              </label>
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={onOpenProjectsModal}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline"
+                >
+                  <FolderKanban className="h-3 w-3" />
+                  Verwalten
+                </button>
+              )}
+            </div>
+            <select
+              id="timer-project"
+              value={selectedProjectId}
+              onChange={(e) => onSelectProject(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+            >
+              <option value="">Ohne Projekt</option>
+              {activeProjects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Category selector */}
+          <div className="flex flex-1 flex-col gap-1">
+            <div className="flex items-center justify-between">
+              <label htmlFor="timer-category" className="text-xs font-medium text-slate-600">
+                Kategorie (optional)
+              </label>
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={onOpenCategoriesModal}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline"
+                >
+                  <Tag className="h-3 w-3" />
+                  Konfigurieren
+                </button>
+              )}
+            </div>
+            <select
+              id="timer-category"
+              value={selectedCategoryId}
+              onChange={(e) => onSelectCategory(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+            >
+              <option value="">Ohne Kategorie</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Start button */}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={handleStart}
+            aria-label={
+              runningTimers.length > 0
+                ? 'Weitere Zeiterfassung starten'
+                : isAuthenticated
+                  ? 'Timer starten'
+                  : 'Anmelden und Timer starten'
+            }
+            title={
+              runningTimers.length > 0
+                ? 'Parallelen Timer starten'
+                : isAuthenticated
+                  ? 'Timer starten'
+                  : 'Anmelden & Timer starten'
+            }
+            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+          >
+            {runningTimers.length > 0 ? (
+              <>
+                <Plus className="h-4 w-4" />
+                <Play className="h-4 w-4 fill-current" />
+              </>
+            ) : (
+              <Play className="h-5 w-5 fill-current" />
+            )}
+          </button>
+        </div>
+      </div>
     </section>
   );
 }

@@ -47,7 +47,7 @@ import {
   type RunningTimer,
   type TimeEntry,
 } from './types';
-import { formatDurationCompact, isInCurrentWeek, isSameDay } from './utils/time';
+import { formatDurationHoursNumber, isInCurrentWeek, isSameDay } from './utils/time';
 import { computeLegalSmoothing } from './utils/legalSmoothing';
 import { TimerCard } from './components/TimerCard';
 import { TimeEntriesList } from './components/TimeEntriesList';
@@ -1363,7 +1363,7 @@ export default function App() {
               <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs sm:p-4">
                 <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">Heute</p>
                 <p className="font-mono-timer mt-1 truncate text-base font-bold text-slate-900 sm:text-2xl">
-                  {formatDurationCompact(todaySeconds)}
+                  {formatDurationHoursNumber(todaySeconds)}
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs sm:p-4">
@@ -1371,13 +1371,13 @@ export default function App() {
                   Diese Woche
                 </p>
                 <p className="font-mono-timer mt-1 truncate text-base font-bold text-slate-900 sm:text-2xl">
-                  {formatDurationCompact(weekSeconds)}
+                  {formatDurationHoursNumber(weekSeconds)}
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs sm:p-4">
                 <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">Gesamt</p>
                 <p className="font-mono-timer mt-1 truncate text-base font-bold text-slate-900 sm:text-2xl">
-                  {formatDurationCompact(totalSeconds)}
+                  {formatDurationHoursNumber(totalSeconds)}
                 </p>
               </div>
             </section>
