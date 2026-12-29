@@ -29,6 +29,10 @@ app.use(
       if (filePath.endsWith('sw.js') || filePath.endsWith('index.html')) {
         res.setHeader('Cache-Control', 'no-cache');
       }
+      if (filePath.endsWith('.webmanifest')) {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      }
     },
   }),
 );
