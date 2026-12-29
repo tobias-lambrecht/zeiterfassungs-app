@@ -377,6 +377,11 @@ export function NoteEditorModal({
                 {formatDurationCompact(entry.durationSeconds)} ({formatTimeOfDay(entry.startTime)} –{' '}
                 {formatTimeOfDay(entry.endTime)})
               </span>
+              {entry.totalPauseSeconds && entry.totalPauseSeconds > 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
+                  Pause: {Math.round(entry.totalPauseSeconds / 60)} Min.
+                </span>
+              ) : null}
             </div>
           </div>
 

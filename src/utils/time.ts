@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import type { TimeEntry } from '../types';
+import type { PauseInterval, RunningTimer, TimeEntry } from '../types';
 
 export function formatTimerDisplay(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -14,11 +14,44 @@ export function formatDurationCompact(totalSeconds: number): string {
   return `${hours.toFixed(2).replace('.', ',')} Std.`;
 }
 
+export function formatSignedHours(hours: number): string {
+  const sign = hours > 0.004 ? '+' : hours < -0.004 ? '-' : '';
+  return `${sign}${Math.abs(hours).toFixed(2).replace('.', ',')} Std.`;
+}
+
+export function formatMinutesCompact(totalSeconds: number): string {
+  const mins = Math.max(0, Math.round(totalSeconds / 60));
+  if (mins === 0 && totalSeconds > 0) return '< 1 Min.';
+  return `${mins} Min.`;
+}
+
 export function formatTimeOfDay(timestampMs: number): string {
   return new Intl.DateTimeFormat('de-DE', {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(timestampMs));
+}
+
+export function formatPauseIntervalsSummary(pauses?: PauseInterval[]): string {
+  if (!pauses || pauses.length === 0) return '';
+  return pauses
+    .map(
+      (p) =>
+        `${formatTimeOfDay(p.startTime)}–${formatTimeOfDay(p.endTime)} (${formatMinutesCompact(p.durationSeconds)})`,
+    )
+    .join(', ');
+}
+
+export function getTimerElapsedSeconds(timer: RunningTimer, nowMs: number): number {
+  const effectiveNow = timer.isPaused && timer.pausedAt ? timer.pausedAt : nowMs;
+  const activeMs = Math.max(0, effectiveNow - timer.startTime - timer.accumulatedPausedMs);
+  return Math.floor(activeMs / 1000);
+}
+
+export function getTimerPausedSeconds(timer: RunningTimer, nowMs: number): number {
+  const ongoingPauseMs =
+    timer.isPaused && timer.pausedAt ? Math.max(0, nowMs - timer.pausedAt) : 0;
+  return Math.floor((timer.accumulatedPausedMs + ongoingPauseMs) / 1000);
 }
 
 export function getDayKey(timestampMs: number): string {
@@ -45,6 +78,17 @@ export function formatDayHeading(dayKey: string): string {
   }).format(date);
 }
 
+export function formatDayShort(dayKey: string): string {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  return new Intl.DateTimeFormat('de-DE', {
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(date);
+}
+
 export function isSameDay(timestampMs: number, referenceMs = Date.now()): boolean {
   return getDayKey(timestampMs) === getDayKey(referenceMs);
 }
@@ -63,6 +107,8 @@ export function exportEntriesToCsv(entries: TimeEntry[]): void {
     'Start',
     'Ende',
     'Dauer (Std.)',
+    'Pause (Std.)',
+    'Pausenzeiten',
     'Projekt',
     'Kategorie',
     'Kommentar',
@@ -74,11 +120,16 @@ export function exportEntriesToCsv(entries: TimeEntry[]): void {
     const startStr = formatTimeOfDay(entry.startTime);
     const endStr = formatTimeOfDay(entry.endTime);
     const hoursStr = (entry.durationSeconds / 3600).toFixed(2).replace('.', ',');
+    const pauseSeconds = entry.totalPauseSeconds || 0;
+    const pauseHoursStr = pauseSeconds > 0 ? (pauseSeconds / 3600).toFixed(2).replace('.', ',') : '0,00';
+    const pauseDetails = formatPauseIntervalsSummary(entry.pauses);
     return [
       escapeCsv(dateStr),
       escapeCsv(startStr),
       escapeCsv(endStr),
       escapeCsv(hoursStr),
+      escapeCsv(pauseHoursStr),
+      escapeCsv(pauseDetails),
       escapeCsv(entry.projectName || 'Ohne Projekt'),
       escapeCsv(entry.categoryName || ''),
       escapeCsv(entry.note || ''),
@@ -98,15 +149,20 @@ export function exportEntriesToCsv(entries: TimeEntry[]): void {
 }
 
 export function exportEntriesToExcel(entries: TimeEntry[]): void {
-  const rows = entries.map((entry) => ({
-    Datum: new Intl.DateTimeFormat('de-DE').format(new Date(entry.startTime)),
-    Start: formatTimeOfDay(entry.startTime),
-    Ende: formatTimeOfDay(entry.endTime),
-    'Dauer (Std.)': Number((entry.durationSeconds / 3600).toFixed(2)),
-    Projekt: entry.projectName || 'Ohne Projekt',
-    Kategorie: entry.categoryName || '',
-    Kommentar: entry.note || '',
-  }));
+  const rows = entries.map((entry) => {
+    const pauseSeconds = entry.totalPauseSeconds || 0;
+    return {
+      Datum: new Intl.DateTimeFormat('de-DE').format(new Date(entry.startTime)),
+      Start: formatTimeOfDay(entry.startTime),
+      Ende: formatTimeOfDay(entry.endTime),
+      'Dauer (Std.)': Number((entry.durationSeconds / 3600).toFixed(2)),
+      'Pause (Std.)': Number((pauseSeconds / 3600).toFixed(2)),
+      Pausenzeiten: formatPauseIntervalsSummary(entry.pauses),
+      Projekt: entry.projectName || 'Ohne Projekt',
+      Kategorie: entry.categoryName || '',
+      Kommentar: entry.note || '',
+    };
+  });
 
   const worksheet = XLSX.utils.json_to_sheet(rows);
   worksheet['!cols'] = [
@@ -114,6 +170,8 @@ export function exportEntriesToExcel(entries: TimeEntry[]): void {
     { wch: 8 },
     { wch: 8 },
     { wch: 13 },
+    { wch: 13 },
+    { wch: 28 },
     { wch: 24 },
     { wch: 18 },
     { wch: 48 },

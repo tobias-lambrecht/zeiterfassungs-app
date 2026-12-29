@@ -19,6 +19,12 @@ rules_version = '2';
 //     ownerId: string (required, immutable, 1..128)
 //     name: string (required, 1..80)
 //     color: string (required, hex #RRGGBB, length 7)
+//     trackPauses: bool (optional)
+//     legalSmoothing: bool (optional)
+//     legalMaxDailyHours: number (optional, 1..10)
+//     legalTargetDailyHours: number (optional, 1..10)
+//     legalMinRestHours: number (optional, 9..24)
+//     legalAllowWeekendWork: bool (optional)
 //     createdAt: number (required, immutable, > 0)
 //     updatedAt: number (required, >= createdAt)
 // - Collection /timeEntries/{entryId}:
@@ -31,6 +37,8 @@ rules_version = '2';
 //     startTime: number (required, immutable, > 0)
 //     endTime: number (required, immutable, >= startTime)
 //     durationSeconds: number (required, immutable, 1..604800)
+//     pauses: list (optional, immutable, 1..100, paired with totalPauseSeconds)
+//     totalPauseSeconds: number (optional, immutable, 1..604800, paired with pauses)
 //     createdAt: number (required, immutable, > 0)
 //     updatedAt: number (required, >= createdAt)
 // - Collection /aiUsage/{usageId}:
@@ -133,7 +141,19 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'color',
+          'trackPauses',
+          'legalSmoothing',
+          'legalMaxDailyHours',
+          'legalTargetDailyHours',
+          'legalMinRestHours',
+          'legalAllowWeekendWork',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.ownerId is string
         && data.ownerId.size() >= 1
         && data.ownerId.size() <= 128
@@ -141,6 +161,12 @@ service cloud.firestore {
         && data.name.size() >= 1
         && data.name.size() <= 80
         && isValidColor(data.color)
+        && (!('trackPauses' in data) || data.trackPauses is bool)
+        && (!('legalSmoothing' in data) || data.legalSmoothing is bool)
+        && (!('legalMaxDailyHours' in data) || (data.legalMaxDailyHours is number && data.legalMaxDailyHours >= 1 && data.legalMaxDailyHours <= 10))
+        && (!('legalTargetDailyHours' in data) || (data.legalTargetDailyHours is number && data.legalTargetDailyHours >= 1 && data.legalTargetDailyHours <= 10))
+        && (!('legalMinRestHours' in data) || (data.legalMinRestHours is number && data.legalMinRestHours >= 9 && data.legalMinRestHours <= 24))
+        && (!('legalAllowWeekendWork' in data) || data.legalAllowWeekendWork is bool)
         && data.createdAt is number
         && data.createdAt > 0
         && data.updatedAt is number
@@ -165,7 +191,21 @@ service cloud.firestore {
 
     function isValidTimeEntry(data) {
       return data.keys().hasAll(['ownerId', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'projectId', 'projectName', 'categoryId', 'categoryName', 'note', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'projectId',
+          'projectName',
+          'categoryId',
+          'categoryName',
+          'note',
+          'startTime',
+          'endTime',
+          'durationSeconds',
+          'pauses',
+          'totalPauseSeconds',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.ownerId is string
         && data.ownerId.size() >= 1
         && data.ownerId.size() <= 128
@@ -203,6 +243,19 @@ service cloud.firestore {
         && data.durationSeconds is number
         && data.durationSeconds >= 1
         && data.durationSeconds <= 604800
+        && (
+          (!('pauses' in data) && !('totalPauseSeconds' in data))
+          || (
+            'pauses' in data
+            && 'totalPauseSeconds' in data
+            && data.pauses is list
+            && data.pauses.size() >= 1
+            && data.pauses.size() <= 100
+            && data.totalPauseSeconds is number
+            && data.totalPauseSeconds >= 1
+            && data.totalPauseSeconds <= 604800
+          )
+        )
         && data.createdAt is number
         && data.createdAt > 0
         && data.updatedAt is number
@@ -257,7 +310,19 @@ service cloud.firestore {
       allow update: if isApprovedUser()
         && isDocOwner()
         && isValidTimeEntry(request.resource.data)
-        && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'projectName', 'categoryId', 'categoryName', 'startTime', 'endTime', 'durationSeconds', 'createdAt']);
+        && areImmutableFieldsUnchanged([
+          'ownerId',
+          'projectId',
+          'projectName',
+          'categoryId',
+          'categoryName',
+          'startTime',
+          'endTime',
+          'durationSeconds',
+          'pauses',
+          'totalPauseSeconds',
+          'createdAt'
+        ]);
       allow delete: if isApprovedUser() && isDocOwner();
     }
 

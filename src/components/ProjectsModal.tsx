@@ -19,7 +19,7 @@ interface ProjectsModalProps {
   onClose: () => void;
   projects: Project[];
   totalsByProject: Record<string, number>;
-  runningProjectId: string | null;
+  runningProjectIds: string[];
   onCreateProject: (input: { name: string; description: string; color: string }) => Promise<void>;
   onUpdateProject: (
     projectId: string,
@@ -36,7 +36,7 @@ export function ProjectsModal({
   onClose,
   projects,
   totalsByProject,
-  runningProjectId,
+  runningProjectIds,
   onCreateProject,
   onUpdateProject,
   onCompleteProject,
@@ -271,7 +271,7 @@ export function ProjectsModal({
               </div>
             ) : (
               visibleProjects.map((project) => {
-                const isRunningHere = runningProjectId === project.id;
+                const isRunningHere = runningProjectIds.includes(project.id);
                 const totalSecs = totalsByProject[project.id] || 0;
                 const isEditing = editingId === project.id;
 

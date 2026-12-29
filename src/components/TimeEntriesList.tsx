@@ -8,6 +8,8 @@ import {
   CloudOff,
   Clock,
   FilterX,
+  Coffee,
+  Scale,
 } from 'lucide-react';
 import type { Category, Project, TimeEntry } from '../types';
 import {
@@ -15,6 +17,8 @@ import {
   exportEntriesToExcel,
   formatDayHeading,
   formatDurationCompact,
+  formatMinutesCompact,
+  formatPauseIntervalsSummary,
   formatTimeOfDay,
   getDayKey,
 } from '../utils/time';
@@ -32,6 +36,7 @@ interface TimeEntriesListProps {
   onChangeFilterCategory: (categoryId: string) => void;
   onOpenNoteEditor: (entry: TimeEntry) => void;
   onDeleteEntry: (entryId: string) => Promise<void>;
+  onOpenLegalSmoothing?: () => void;
   isBusy: boolean;
 }
 
@@ -47,6 +52,7 @@ export function TimeEntriesList({
   onChangeFilterCategory,
   onOpenNoteEditor,
   onDeleteEntry,
+  onOpenLegalSmoothing,
   isBusy,
 }: TimeEntriesListProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -147,6 +153,18 @@ export function TimeEntriesList({
             >
               <FilterX className="h-3.5 w-3.5" />
               Zurücksetzen
+            </button>
+          )}
+
+          {onOpenLegalSmoothing && categories.some((c) => c.legalSmoothing) && (
+            <button
+              type="button"
+              onClick={onOpenLegalSmoothing}
+              title="Rechtlich geglättete Arbeitszeit & Schattenkonto öffnen"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 text-xs font-medium text-indigo-800 transition hover:bg-indigo-100/70"
+            >
+              <Scale className="h-3.5 w-3.5 text-indigo-700" />
+              ArbZG
             </button>
           )}
 
@@ -303,6 +321,15 @@ export function TimeEntriesList({
                             <div className="text-xs text-slate-400">
                               {formatTimeOfDay(entry.startTime)} – {formatTimeOfDay(entry.endTime)}
                             </div>
+                            {entry.totalPauseSeconds && entry.totalPauseSeconds > 0 ? (
+                              <div
+                                title={formatPauseIntervalsSummary(entry.pauses) || undefined}
+                                className="mt-0.5 inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800"
+                              >
+                                <Coffee className="h-3 w-3 shrink-0" />
+                                <span>Pause: {formatMinutesCompact(entry.totalPauseSeconds)}</span>
+                              </div>
+                            ) : null}
                           </div>
 
                           <div className="flex items-center gap-1">

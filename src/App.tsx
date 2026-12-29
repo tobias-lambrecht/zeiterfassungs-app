@@ -26,6 +26,7 @@ import {
   ShieldCheck,
   Coins,
   Lock,
+  Scale,
 } from 'lucide-react';
 import {
   auth,
@@ -41,50 +42,104 @@ import {
   type AiUsageRecord,
   type AllowedUser,
   type Category,
+  type PauseInterval,
   type Project,
   type RunningTimer,
   type TimeEntry,
 } from './types';
 import { formatDurationCompact, isInCurrentWeek, isSameDay } from './utils/time';
+import { computeLegalSmoothing } from './utils/legalSmoothing';
 import { TimerCard } from './components/TimerCard';
 import { TimeEntriesList } from './components/TimeEntriesList';
 import { ProjectsModal } from './components/ProjectsModal';
-import { CategoriesModal } from './components/CategoriesModal';
+import { CategoriesModal, type CategoryInput } from './components/CategoriesModal';
 import { AccessControlModal } from './components/AccessControlModal';
 import { AiUsageModal } from './components/AiUsageModal';
 import { NoteEditorModal } from './components/NoteEditorModal';
+import { LegalSmoothingModal } from './components/LegalSmoothingModal';
 
-function timerStorageKey(uid: string): string {
+function timersStorageKey(uid: string): string {
+  return `zeitwerk_running_timers_${uid}`;
+}
+
+function legacyTimerStorageKey(uid: string): string {
   return `zeitwerk_running_timer_${uid}`;
 }
 
-function loadRunningTimer(uid: string): RunningTimer | null {
+function createTimerId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `timer_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function normalizeRunningTimer(raw: Partial<RunningTimer>): RunningTimer | null {
+  if (typeof raw.startTime !== 'number' || !Number.isFinite(raw.startTime)) {
+    return null;
+  }
+  const pauses: PauseInterval[] = Array.isArray(raw.pauses)
+    ? raw.pauses
+        .filter(
+          (p): p is PauseInterval =>
+            typeof p?.startTime === 'number' &&
+            typeof p?.endTime === 'number' &&
+            typeof p?.durationSeconds === 'number',
+        )
+        .slice(0, 100)
+    : [];
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : createTimerId(),
+    projectId: typeof raw.projectId === 'string' ? raw.projectId : undefined,
+    projectName: typeof raw.projectName === 'string' ? raw.projectName : undefined,
+    categoryId: typeof raw.categoryId === 'string' ? raw.categoryId : undefined,
+    categoryName: typeof raw.categoryName === 'string' ? raw.categoryName : undefined,
+    note: typeof raw.note === 'string' ? raw.note : '',
+    startTime: raw.startTime,
+    isPaused: Boolean(raw.isPaused),
+    pausedAt: typeof raw.pausedAt === 'number' ? raw.pausedAt : undefined,
+    accumulatedPausedMs:
+      typeof raw.accumulatedPausedMs === 'number' && raw.accumulatedPausedMs >= 0
+        ? raw.accumulatedPausedMs
+        : 0,
+    trackPauses: Boolean(raw.trackPauses),
+    pauses,
+  };
+}
+
+function loadRunningTimers(uid: string): RunningTimer[] {
   try {
-    const raw = window.localStorage.getItem(timerStorageKey(uid));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<RunningTimer>;
-    if (typeof parsed.startTime === 'number') {
-      return {
-        projectId: typeof parsed.projectId === 'string' ? parsed.projectId : undefined,
-        projectName: typeof parsed.projectName === 'string' ? parsed.projectName : undefined,
-        categoryId: typeof parsed.categoryId === 'string' ? parsed.categoryId : undefined,
-        categoryName: typeof parsed.categoryName === 'string' ? parsed.categoryName : undefined,
-        note: typeof parsed.note === 'string' ? parsed.note : '',
-        startTime: parsed.startTime,
-      };
+    const rawList = window.localStorage.getItem(timersStorageKey(uid));
+    if (rawList) {
+      const parsed = JSON.parse(rawList) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map((item) => normalizeRunningTimer(item as Partial<RunningTimer>))
+          .filter((t): t is RunningTimer => t !== null);
+      }
     }
-    return null;
+    // Migrate legacy single running timer if present
+    const legacyRaw = window.localStorage.getItem(legacyTimerStorageKey(uid));
+    if (legacyRaw) {
+      const parsed = JSON.parse(legacyRaw) as Partial<RunningTimer>;
+      const migrated = normalizeRunningTimer(parsed);
+      window.localStorage.removeItem(legacyTimerStorageKey(uid));
+      if (migrated) {
+        saveRunningTimers(uid, [migrated]);
+        return [migrated];
+      }
+    }
+    return [];
   } catch {
-    return null;
+    return [];
   }
 }
 
-function saveRunningTimer(uid: string, timer: RunningTimer | null): void {
+function saveRunningTimers(uid: string, timers: RunningTimer[]): void {
   try {
-    if (timer) {
-      window.localStorage.setItem(timerStorageKey(uid), JSON.stringify(timer));
+    if (timers.length > 0) {
+      window.localStorage.setItem(timersStorageKey(uid), JSON.stringify(timers));
     } else {
-      window.localStorage.removeItem(timerStorageKey(uid));
+      window.localStorage.removeItem(timersStorageKey(uid));
     }
   } catch {
     // Ignore storage quota errors
@@ -109,11 +164,12 @@ export default function App() {
   const [filterProjectId, setFilterProjectId] = useState('');
   const [filterCategoryId, setFilterCategoryId] = useState('');
 
-  const [runningTimer, setRunningTimer] = useState<RunningTimer | null>(null);
+  const [runningTimers, setRunningTimers] = useState<RunningTimer[]>([]);
 
   // Header modals & full-text note editor modal
   const [isProjectsOpen, setIsProjectsOpen] = useState(false);
   const [isCategoriesOpen, setIsCategoriesOpen] = useState(false);
+  const [isLegalSmoothingOpen, setIsLegalSmoothingOpen] = useState(false);
   const [isAccessOpen, setIsAccessOpen] = useState(false);
   const [isAiUsageOpen, setIsAiUsageOpen] = useState(false);
   const [editingNoteEntry, setEditingNoteEntry] = useState<TimeEntry | null>(null);
@@ -158,7 +214,7 @@ export default function App() {
         setEntries([]);
         setAllowedUsers([]);
         setAiUsageRecords([]);
-        setRunningTimer(null);
+        setRunningTimers([]);
         setSelectedProjectId('');
         setSelectedCategoryId('');
         setFilterProjectId('');
@@ -202,7 +258,7 @@ export default function App() {
       return;
     }
 
-    setRunningTimer(loadRunningTimer(user.uid));
+    setRunningTimers(loadRunningTimers(user.uid));
 
     const unsubProjects = onSnapshot(
       query(collection(db, 'projects'), where('ownerId', '==', user.uid)),
@@ -246,6 +302,20 @@ export default function App() {
             ownerId: String(data.ownerId),
             name: String(data.name),
             color: String(data.color || '#0d9488'),
+            trackPauses: typeof data.trackPauses === 'boolean' ? data.trackPauses : false,
+            legalSmoothing: typeof data.legalSmoothing === 'boolean' ? data.legalSmoothing : false,
+            legalMaxDailyHours:
+              typeof data.legalMaxDailyHours === 'number' ? data.legalMaxDailyHours : undefined,
+            legalTargetDailyHours:
+              typeof data.legalTargetDailyHours === 'number'
+                ? data.legalTargetDailyHours
+                : undefined,
+            legalMinRestHours:
+              typeof data.legalMinRestHours === 'number' ? data.legalMinRestHours : undefined,
+            legalAllowWeekendWork:
+              typeof data.legalAllowWeekendWork === 'boolean'
+                ? data.legalAllowWeekendWork
+                : false,
             createdAt: Number(data.createdAt || 0),
             updatedAt: Number(data.updatedAt || 0),
             hasPendingWrites: d.metadata.hasPendingWrites,
@@ -269,6 +339,16 @@ export default function App() {
       (snapshot) => {
         const items: TimeEntry[] = snapshot.docs.map((d) => {
           const data = d.data();
+          const pauses: PauseInterval[] | undefined = Array.isArray(data.pauses)
+            ? data.pauses
+                .filter(
+                  (p: unknown): p is PauseInterval =>
+                    typeof (p as PauseInterval)?.startTime === 'number' &&
+                    typeof (p as PauseInterval)?.endTime === 'number' &&
+                    typeof (p as PauseInterval)?.durationSeconds === 'number',
+                )
+                .slice(0, 100)
+            : undefined;
           return {
             id: d.id,
             ownerId: String(data.ownerId),
@@ -280,6 +360,11 @@ export default function App() {
             startTime: Number(data.startTime || 0),
             endTime: Number(data.endTime || 0),
             durationSeconds: Number(data.durationSeconds || 0),
+            pauses: pauses && pauses.length > 0 ? pauses : undefined,
+            totalPauseSeconds:
+              typeof data.totalPauseSeconds === 'number' && data.totalPauseSeconds > 0
+                ? data.totalPauseSeconds
+                : undefined,
             createdAt: Number(data.createdAt || 0),
             updatedAt: Number(data.updatedAt || 0),
             hasPendingWrites: d.metadata.hasPendingWrites,
@@ -527,11 +612,13 @@ export default function App() {
         color: input.color,
         updatedAt: Date.now(),
       });
-      if (runningTimer && runningTimer.projectId === projectId) {
-        const updated = { ...runningTimer, projectName: trimmedName };
-        setRunningTimer(updated);
-        saveRunningTimer(user.uid, updated);
-      }
+      setRunningTimers((prev) => {
+        const next = prev.map((t) =>
+          t.projectId === projectId ? { ...t, projectName: trimmedName } : t,
+        );
+        saveRunningTimers(user.uid, next);
+        return next;
+      });
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.UPDATE, `projects/${projectId}`);
@@ -545,8 +632,9 @@ export default function App() {
 
   const handleCompleteProject = async (project: Project) => {
     if (!user) return;
-    if (runningTimer && runningTimer.projectId === project.id) {
-      await handleStopAndBook();
+    const matchingTimers = runningTimers.filter((t) => t.projectId === project.id);
+    for (const t of matchingTimers) {
+      await handleStopAndBook(t.id);
     }
     setIsBusy(true);
     setErrorMessage(null);
@@ -591,8 +679,9 @@ export default function App() {
 
   const handleDeleteProject = async (project: Project) => {
     if (!user) return;
-    if (runningTimer && runningTimer.projectId === project.id) {
-      handleDiscardTimer();
+    const matchingTimers = runningTimers.filter((t) => t.projectId === project.id);
+    for (const t of matchingTimers) {
+      handleDiscardTimer(t.id);
     }
     setIsBusy(true);
     setErrorMessage(null);
@@ -611,19 +700,26 @@ export default function App() {
   };
 
   // --- Categories CRUD ---
-  const handleCreateCategory = async (input: { name: string; color: string }) => {
+  const handleCreateCategory = async (input: CategoryInput) => {
     if (!user) return;
     setIsBusy(true);
     setErrorMessage(null);
     try {
       const now = Date.now();
-      const ref = await addDoc(collection(db, 'categories'), {
+      const payload: Record<string, unknown> = {
         ownerId: user.uid,
         name: input.name.slice(0, 80),
         color: input.color,
+        trackPauses: Boolean(input.trackPauses),
+        legalSmoothing: Boolean(input.legalSmoothing),
+        legalMaxDailyHours: input.legalMaxDailyHours,
+        legalTargetDailyHours: input.legalTargetDailyHours,
+        legalMinRestHours: input.legalMinRestHours,
+        legalAllowWeekendWork: Boolean(input.legalAllowWeekendWork),
         createdAt: now,
         updatedAt: now,
-      });
+      };
+      const ref = await addDoc(collection(db, 'categories'), payload);
       if (!selectedCategoryId) setSelectedCategoryId(ref.id);
     } catch (err) {
       try {
@@ -636,10 +732,7 @@ export default function App() {
     }
   };
 
-  const handleUpdateCategory = async (
-    categoryId: string,
-    input: { name: string; color: string },
-  ) => {
+  const handleUpdateCategory = async (categoryId: string, input: CategoryInput) => {
     if (!user) return;
     setIsBusy(true);
     setErrorMessage(null);
@@ -648,13 +741,23 @@ export default function App() {
       await updateDoc(doc(db, 'categories', categoryId), {
         name: trimmedName,
         color: input.color,
+        trackPauses: Boolean(input.trackPauses),
+        legalSmoothing: Boolean(input.legalSmoothing),
+        legalMaxDailyHours: input.legalMaxDailyHours,
+        legalTargetDailyHours: input.legalTargetDailyHours,
+        legalMinRestHours: input.legalMinRestHours,
+        legalAllowWeekendWork: Boolean(input.legalAllowWeekendWork),
         updatedAt: Date.now(),
       });
-      if (runningTimer && runningTimer.categoryId === categoryId) {
-        const updated = { ...runningTimer, categoryName: trimmedName };
-        setRunningTimer(updated);
-        saveRunningTimer(user.uid, updated);
-      }
+      setRunningTimers((prev) => {
+        const next = prev.map((t) =>
+          t.categoryId === categoryId
+            ? { ...t, categoryName: trimmedName, trackPauses: Boolean(input.trackPauses) }
+            : t,
+        );
+        saveRunningTimers(user.uid, next);
+        return next;
+      });
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.UPDATE, `categories/${categoryId}`);
@@ -728,7 +831,7 @@ export default function App() {
     }
   };
 
-  // --- Timer ---
+  // --- Timers (unlimited parallel timers + Pause/Resume) ---
   const handleStartTimer = async (projectId: string, categoryId: string) => {
     setErrorMessage(null);
     const currentUser = await ensureSignedIn();
@@ -738,19 +841,77 @@ export default function App() {
     const category = categoryId ? categoriesById[categoryId] : undefined;
 
     const nextTimer: RunningTimer = {
+      id: createTimerId(),
       projectId: project?.id,
       projectName: project?.name,
       categoryId: category?.id,
       categoryName: category?.name,
       note: '',
       startTime: Date.now(),
+      isPaused: false,
+      accumulatedPausedMs: 0,
+      trackPauses: Boolean(category?.trackPauses),
+      pauses: [],
     };
-    setRunningTimer(nextTimer);
-    saveRunningTimer(currentUser.uid, nextTimer);
+    setRunningTimers((prev) => {
+      const next = [nextTimer, ...prev];
+      saveRunningTimers(currentUser.uid, next);
+      return next;
+    });
   };
 
-  const handleStopAndBook = async () => {
-    if (!runningTimer) return;
+  const handleTogglePauseTimer = (timerId: string) => {
+    if (!user) return;
+    const now = Date.now();
+    setRunningTimers((prev) => {
+      const next = prev.map((t) => {
+        if (t.id !== timerId) return t;
+        const liveCat = t.categoryId ? categoriesById[t.categoryId] : undefined;
+        const shouldTrackPauses = liveCat ? Boolean(liveCat.trackPauses) : t.trackPauses;
+
+        if (!t.isPaused) {
+          // Pause timer
+          return {
+            ...t,
+            isPaused: true,
+            pausedAt: now,
+            trackPauses: shouldTrackPauses,
+          };
+        }
+
+        // Resume timer
+        const pauseStart = t.pausedAt ?? now;
+        const pauseMs = Math.max(0, now - pauseStart);
+        const pauseSec = Math.max(1, Math.round(pauseMs / 1000));
+        const nextPauses =
+          shouldTrackPauses && t.pauses.length < 100
+            ? [
+                ...t.pauses,
+                {
+                  startTime: pauseStart,
+                  endTime: Math.max(now, pauseStart),
+                  durationSeconds: pauseSec,
+                },
+              ]
+            : t.pauses;
+
+        return {
+          ...t,
+          isPaused: false,
+          pausedAt: undefined,
+          accumulatedPausedMs: t.accumulatedPausedMs + pauseMs,
+          trackPauses: shouldTrackPauses,
+          pauses: nextPauses,
+        };
+      });
+      saveRunningTimers(user.uid, next);
+      return next;
+    });
+  };
+
+  const handleStopAndBook = async (timerId: string) => {
+    const targetTimer = runningTimers.find((t) => t.id === timerId);
+    if (!targetTimer) return;
     setIsBusy(true);
     setErrorMessage(null);
     try {
@@ -758,28 +919,61 @@ export default function App() {
       if (!currentUser) return;
 
       const endTime = Date.now();
-      const durationSeconds = Math.max(1, Math.round((endTime - runningTimer.startTime) / 1000));
+      const liveCat = targetTimer.categoryId ? categoriesById[targetTimer.categoryId] : undefined;
+      const shouldTrackPauses = liveCat ? Boolean(liveCat.trackPauses) : targetTimer.trackPauses;
+
+      let totalPausedMs = targetTimer.accumulatedPausedMs;
+      let finalPauses: PauseInterval[] = [...targetTimer.pauses];
+
+      if (targetTimer.isPaused && targetTimer.pausedAt) {
+        const ongoingPauseMs = Math.max(0, endTime - targetTimer.pausedAt);
+        totalPausedMs += ongoingPauseMs;
+        if (shouldTrackPauses && finalPauses.length < 100 && ongoingPauseMs >= 1000) {
+          finalPauses.push({
+            startTime: targetTimer.pausedAt,
+            endTime: Math.max(endTime, targetTimer.pausedAt),
+            durationSeconds: Math.max(1, Math.round(ongoingPauseMs / 1000)),
+          });
+        }
+      }
+
+      if (!shouldTrackPauses) {
+        finalPauses = [];
+      }
+
+      const activeMs = Math.max(0, endTime - targetTimer.startTime - totalPausedMs);
+      const durationSeconds = Math.max(1, Math.round(activeMs / 1000));
+      const totalPauseSeconds =
+        shouldTrackPauses && finalPauses.length > 0
+          ? finalPauses.reduce((sum, p) => sum + p.durationSeconds, 0)
+          : 0;
 
       const payload: Record<string, unknown> = {
         ownerId: currentUser.uid,
-        startTime: runningTimer.startTime,
-        endTime: Math.max(endTime, runningTimer.startTime),
+        startTime: targetTimer.startTime,
+        endTime: Math.max(endTime, targetTimer.startTime),
         durationSeconds,
         createdAt: endTime,
         updatedAt: endTime,
       };
-      if (runningTimer.projectId && runningTimer.projectName) {
-        payload.projectId = runningTimer.projectId;
-        payload.projectName = runningTimer.projectName.slice(0, 100);
+      if (targetTimer.projectId && targetTimer.projectName) {
+        payload.projectId = targetTimer.projectId;
+        payload.projectName = targetTimer.projectName.slice(0, 100);
       }
-      if (runningTimer.categoryId && runningTimer.categoryName) {
-        payload.categoryId = runningTimer.categoryId;
-        payload.categoryName = runningTimer.categoryName.slice(0, 80);
+      if (targetTimer.categoryId && targetTimer.categoryName) {
+        payload.categoryId = targetTimer.categoryId;
+        payload.categoryName = targetTimer.categoryName.slice(0, 80);
+      }
+      if (shouldTrackPauses && finalPauses.length > 0) {
+        payload.pauses = finalPauses;
+        payload.totalPauseSeconds = totalPauseSeconds;
       }
 
-      const timerSnapshot = runningTimer;
-      setRunningTimer(null);
-      saveRunningTimer(currentUser.uid, null);
+      setRunningTimers((prev) => {
+        const next = prev.filter((t) => t.id !== timerId);
+        saveRunningTimers(currentUser.uid, next);
+        return next;
+      });
 
       const newRef = await addDoc(collection(db, 'timeEntries'), payload);
 
@@ -787,14 +981,16 @@ export default function App() {
       setEditingNoteEntry({
         id: newRef.id,
         ownerId: currentUser.uid,
-        projectId: timerSnapshot.projectId,
-        projectName: timerSnapshot.projectName,
-        categoryId: timerSnapshot.categoryId,
-        categoryName: timerSnapshot.categoryName,
+        projectId: targetTimer.projectId,
+        projectName: targetTimer.projectName,
+        categoryId: targetTimer.categoryId,
+        categoryName: targetTimer.categoryName,
         note: '',
-        startTime: timerSnapshot.startTime,
-        endTime: Math.max(endTime, timerSnapshot.startTime),
+        startTime: targetTimer.startTime,
+        endTime: Math.max(endTime, targetTimer.startTime),
         durationSeconds,
+        pauses: shouldTrackPauses && finalPauses.length > 0 ? finalPauses : undefined,
+        totalPauseSeconds: totalPauseSeconds > 0 ? totalPauseSeconds : undefined,
         createdAt: endTime,
         updatedAt: endTime,
       });
@@ -810,10 +1006,13 @@ export default function App() {
     }
   };
 
-  const handleDiscardTimer = () => {
+  const handleDiscardTimer = (timerId: string) => {
     if (!user) return;
-    setRunningTimer(null);
-    saveRunningTimer(user.uid, null);
+    setRunningTimers((prev) => {
+      const next = prev.filter((t) => t.id !== timerId);
+      saveRunningTimers(user.uid, next);
+      return next;
+    });
   };
 
   // --- Notes & AI smoothing ---
@@ -883,6 +1082,26 @@ export default function App() {
   };
 
   const isApproved = accessStatus === 'approved';
+
+  const runningProjectIds = useMemo(
+    () =>
+      runningTimers
+        .map((t) => t.projectId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    [runningTimers],
+  );
+
+  const openShadowBufferSeconds = useMemo(() => {
+    let total = 0;
+    for (const cat of categories) {
+      if (!cat.legalSmoothing) continue;
+      const catEntries = entries.filter((e) => e.categoryId === cat.id);
+      if (catEntries.length === 0) continue;
+      const res = computeLegalSmoothing(catEntries, cat, { projectCarryOver: false });
+      total += res.unprojectedBufferSeconds;
+    }
+    return total;
+  }, [categories, entries]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -997,6 +1216,21 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => setIsLegalSmoothingOpen(true)}
+                title="ArbZG-Glättung & Schattenkonto anzeigen"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+              >
+                <Scale className="h-3.5 w-3.5 text-indigo-600" />
+                <span>ArbZG-Glättung</span>
+                {openShadowBufferSeconds > 0 && (
+                  <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                    +{(openShadowBufferSeconds / 3600).toFixed(1).replace('.', ',')}h
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsAiUsageOpen(true)}
                 title="KI-Kosten & Verbrauch anzeigen"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
@@ -1104,16 +1338,17 @@ export default function App() {
           </section>
         ) : (
           <>
-            {/* Hero Start-Stop Timer */}
+            {/* Hero Start-Stop Timers (unlimited parallel) */}
             <TimerCard
               activeProjects={activeProjects}
               categories={categories}
-              runningTimer={runningTimer}
+              runningTimers={runningTimers}
               selectedProjectId={selectedProjectId}
               selectedCategoryId={selectedCategoryId}
               onSelectProject={setSelectedProjectId}
               onSelectCategory={setSelectedCategoryId}
               onStartTimer={handleStartTimer}
+              onTogglePauseTimer={handleTogglePauseTimer}
               onStopAndBook={handleStopAndBook}
               onDiscardTimer={handleDiscardTimer}
               onOpenProjectsModal={() => setIsProjectsOpen(true)}
@@ -1163,6 +1398,7 @@ export default function App() {
                 setEditingNoteIsNew(false);
               }}
               onDeleteEntry={handleDeleteEntry}
+              onOpenLegalSmoothing={() => setIsLegalSmoothingOpen(true)}
               isBusy={isBusy}
             />
           </>
@@ -1175,7 +1411,7 @@ export default function App() {
         onClose={() => setIsProjectsOpen(false)}
         projects={projects}
         totalsByProject={totalsByProject}
-        runningProjectId={runningTimer?.projectId || null}
+        runningProjectIds={runningProjectIds}
         onCreateProject={handleCreateProject}
         onUpdateProject={handleUpdateProject}
         onCompleteProject={handleCompleteProject}
@@ -1192,6 +1428,14 @@ export default function App() {
         onUpdateCategory={handleUpdateCategory}
         onDeleteCategory={handleDeleteCategory}
         isBusy={isBusy}
+      />
+
+      <LegalSmoothingModal
+        isOpen={isLegalSmoothingOpen}
+        onClose={() => setIsLegalSmoothingOpen(false)}
+        categories={categories}
+        entries={entries}
+        onOpenCategoriesModal={() => setIsCategoriesOpen(true)}
       />
 
       {isAdmin && (

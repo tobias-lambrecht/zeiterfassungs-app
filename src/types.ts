@@ -35,11 +35,23 @@ export interface Project {
   hasPendingWrites?: boolean;
 }
 
+export interface PauseInterval {
+  startTime: number;
+  endTime: number;
+  durationSeconds: number;
+}
+
 export interface Category {
   id: string;
   ownerId: string;
   name: string;
   color: string;
+  trackPauses?: boolean;
+  legalSmoothing?: boolean;
+  legalMaxDailyHours?: number;
+  legalTargetDailyHours?: number;
+  legalMinRestHours?: number;
+  legalAllowWeekendWork?: boolean;
   createdAt: number;
   updatedAt: number;
   hasPendingWrites?: boolean;
@@ -56,18 +68,26 @@ export interface TimeEntry {
   startTime: number;
   endTime: number;
   durationSeconds: number;
+  pauses?: PauseInterval[];
+  totalPauseSeconds?: number;
   createdAt: number;
   updatedAt: number;
   hasPendingWrites?: boolean;
 }
 
 export interface RunningTimer {
+  id: string;
   projectId?: string;
   projectName?: string;
   categoryId?: string;
   categoryName?: string;
   note: string;
   startTime: number;
+  isPaused: boolean;
+  pausedAt?: number;
+  accumulatedPausedMs: number;
+  trackPauses: boolean;
+  pauses: PauseInterval[];
 }
 
 export const PROJECT_COLORS = [

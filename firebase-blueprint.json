@@ -94,6 +94,30 @@
           "maxLength": 7,
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
+        "trackPauses": {
+          "type": "boolean",
+          "description": "Whether pause intervals are logged on time entries of this category."
+        },
+        "legalSmoothing": {
+          "type": "boolean",
+          "description": "Whether entries in this category participate in ArbZG legal work-time smoothing (shadow accounting)."
+        },
+        "legalMaxDailyHours": {
+          "type": "number",
+          "description": "Maximum daily net work hours allowed under legal smoothing (default 10 per ArbZG §3)."
+        },
+        "legalTargetDailyHours": {
+          "type": "number",
+          "description": "Target daily net work hours when distributing carry-over hours onto workdays (default 8)."
+        },
+        "legalMinRestHours": {
+          "type": "number",
+          "description": "Minimum uninterrupted rest hours between consecutive workdays (default 11 per ArbZG §5)."
+        },
+        "legalAllowWeekendWork": {
+          "type": "boolean",
+          "description": "Whether Saturday work is permitted without shifting to weekdays (default false)."
+        },
         "createdAt": {
           "type": "number",
           "description": "Creation timestamp in Unix milliseconds."
@@ -150,7 +174,24 @@
         },
         "durationSeconds": {
           "type": "number",
-          "description": "Tracked duration in whole seconds."
+          "description": "Tracked net active duration in whole seconds (excluding pauses)."
+        },
+        "pauses": {
+          "type": "array",
+          "description": "Optional list of logged pause intervals when the category tracks pauses.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "startTime": { "type": "number" },
+              "endTime": { "type": "number" },
+              "durationSeconds": { "type": "number" }
+            },
+            "required": ["startTime", "endTime", "durationSeconds"]
+          }
+        },
+        "totalPauseSeconds": {
+          "type": "number",
+          "description": "Total logged pause duration in whole seconds."
         },
         "createdAt": {
           "type": "number",
