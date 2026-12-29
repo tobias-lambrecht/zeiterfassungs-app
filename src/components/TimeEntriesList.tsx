@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Download,
   FileSpreadsheet,
@@ -49,6 +49,8 @@ export function TimeEntriesList({
   onDeleteEntry,
   isBusy,
 }: TimeEntriesListProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   const filteredEntries = useMemo(() => {
     return entries
       .filter((entry) => {
@@ -312,15 +314,38 @@ export function TimeEntriesList({
                             >
                               <MessageSquareText className="h-4 w-4" />
                             </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => onDeleteEntry(entry.id)}
-                              title="Buchung löschen"
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            {confirmDeleteId === entry.id ? (
+                              <div className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    await onDeleteEntry(entry.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                >
+                                  Löschen?
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                                >
+                                  Nein
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteId(entry.id)}
+                                title="Buchung löschen"
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>

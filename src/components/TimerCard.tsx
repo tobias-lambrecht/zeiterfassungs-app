@@ -39,8 +39,10 @@ export function TimerCard({
   isBusy,
 }: TimerCardProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   useEffect(() => {
+    setConfirmDiscard(false);
     if (!runningTimer) return;
     setNowMs(Date.now());
     const interval = window.setInterval(() => {
@@ -266,16 +268,39 @@ export function TimerCard({
                 >
                   <Square className="h-5 w-5 fill-current" />
                 </button>
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={onDiscardTimer}
-                  aria-label="Laufenden Timer verwerfen"
-                  title="Laufenden Timer verwerfen"
-                  className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
-                >
-                  <Trash2 className="h-5 w-5" />
-                </button>
+                {confirmDiscard ? (
+                  <div className="flex h-11 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setConfirmDiscard(false);
+                        onDiscardTimer();
+                      }}
+                      className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                    >
+                      Verwerfen?
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDiscard(false)}
+                      className="rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-white hover:text-slate-900"
+                    >
+                      Nein
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setConfirmDiscard(true)}
+                    aria-label="Laufenden Timer verwerfen"
+                    title="Laufenden Timer verwerfen"
+                    className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-5 w-5" />
+                  </button>
+                )}
               </>
             )}
           </div>
