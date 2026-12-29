@@ -33,6 +33,8 @@ rules_version = '2';
 //     durationSeconds: number (required, immutable, 1..604800)
 //     createdAt: number (required, immutable, > 0)
 //     updatedAt: number (required, >= createdAt)
+// - Collection /aiUsage/{usageId}:
+//     Server-owned usage log (ownerId, userEmail, model, promptTokens, candidateTokens, totalTokens, estimatedCostUsd, createdAt)
 //
 // Access Matrix:
 // - /allowedUsers/{emailId}:
@@ -44,6 +46,8 @@ rules_version = '2';
 //     get, list, create, update, delete: approved user AND owner
 // - /timeEntries/{entryId}:
 //     get, list, create, update, delete: approved user AND owner
+// - /aiUsage/{usageId}:
+//     get, list: approved user AND (admin OR owner); create, update, delete: denied (server Admin SDK only)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -255,6 +259,11 @@ service cloud.firestore {
         && isValidTimeEntry(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'projectId', 'projectName', 'categoryId', 'categoryName', 'startTime', 'endTime', 'durationSeconds', 'createdAt']);
       allow delete: if isApprovedUser() && isDocOwner();
+    }
+
+    match /aiUsage/{usageId} {
+      allow get, list: if isApprovedUser() && (isAdmin() || isDocOwner());
+      allow create, update, delete: if false;
     }
 
     match /{document=**} {

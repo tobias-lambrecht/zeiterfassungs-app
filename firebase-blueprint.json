@@ -169,6 +169,58 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AiUsage": {
+      "title": "AiUsage",
+      "description": "Server-recorded token usage and estimated cost for each AI note smoothing call.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who triggered the AI call.",
+          "maxLength": 128
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Email address of the user who triggered the AI call.",
+          "maxLength": 320
+        },
+        "model": {
+          "type": "string",
+          "description": "Gemini model identifier used for the call.",
+          "maxLength": 80
+        },
+        "promptTokens": {
+          "type": "number",
+          "description": "Input prompt token count."
+        },
+        "candidateTokens": {
+          "type": "number",
+          "description": "Output completion token count."
+        },
+        "totalTokens": {
+          "type": "number",
+          "description": "Total token count."
+        },
+        "estimatedCostUsd": {
+          "type": "number",
+          "description": "Estimated cost in USD based on token counts."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Timestamp in Unix milliseconds."
+        }
+      },
+      "required": [
+        "ownerId",
+        "userEmail",
+        "model",
+        "promptTokens",
+        "candidateTokens",
+        "totalTokens",
+        "estimatedCostUsd",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -187,6 +239,10 @@
     "/timeEntries/{entryId}": {
       "schema": "TimeEntry",
       "description": "Time bookings recorded via the Start-Stop timer."
+    },
+    "/aiUsage/{usageId}": {
+      "schema": "AiUsage",
+      "description": "Server-owned log of AI smoothing token usage and estimated costs."
     }
   }
 }

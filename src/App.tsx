@@ -24,6 +24,7 @@ import {
   FolderKanban,
   Tag,
   ShieldCheck,
+  Coins,
   Lock,
 } from 'lucide-react';
 import {
@@ -37,6 +38,7 @@ import {
 } from './firebase';
 import {
   ADMIN_EMAIL,
+  type AiUsageRecord,
   type AllowedUser,
   type Category,
   type Project,
@@ -49,6 +51,7 @@ import { TimeEntriesList } from './components/TimeEntriesList';
 import { ProjectsModal } from './components/ProjectsModal';
 import { CategoriesModal } from './components/CategoriesModal';
 import { AccessControlModal } from './components/AccessControlModal';
+import { AiUsageModal } from './components/AiUsageModal';
 import { NoteEditorModal } from './components/NoteEditorModal';
 
 function timerStorageKey(uid: string): string {
@@ -99,6 +102,7 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [allowedUsers, setAllowedUsers] = useState<AllowedUser[]>([]);
+  const [aiUsageRecords, setAiUsageRecords] = useState<AiUsageRecord[]>([]);
 
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
@@ -111,6 +115,7 @@ export default function App() {
   const [isProjectsOpen, setIsProjectsOpen] = useState(false);
   const [isCategoriesOpen, setIsCategoriesOpen] = useState(false);
   const [isAccessOpen, setIsAccessOpen] = useState(false);
+  const [isAiUsageOpen, setIsAiUsageOpen] = useState(false);
   const [editingNoteEntry, setEditingNoteEntry] = useState<TimeEntry | null>(null);
   const [editingNoteIsNew, setEditingNoteIsNew] = useState(false);
 
@@ -152,6 +157,7 @@ export default function App() {
         setCategories([]);
         setEntries([]);
         setAllowedUsers([]);
+        setAiUsageRecords([]);
         setRunningTimer(null);
         setSelectedProjectId('');
         setSelectedCategoryId('');
@@ -319,11 +325,45 @@ export default function App() {
       );
     }
 
+    const aiUsageQuery = isAdmin
+      ? collection(db, 'aiUsage')
+      : query(collection(db, 'aiUsage'), where('ownerId', '==', user.uid));
+
+    const unsubAiUsage = onSnapshot(
+      aiUsageQuery,
+      (snapshot) => {
+        const items: AiUsageRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            ownerId: String(data.ownerId || ''),
+            userEmail: String(data.userEmail || ''),
+            model: String(data.model || ''),
+            promptTokens: Number(data.promptTokens || 0),
+            candidateTokens: Number(data.candidateTokens || 0),
+            totalTokens: Number(data.totalTokens || 0),
+            estimatedCostUsd: Number(data.estimatedCostUsd || 0),
+            createdAt: Number(data.createdAt || 0),
+          };
+        });
+        items.sort((a, b) => b.createdAt - a.createdAt);
+        setAiUsageRecords(items);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'aiUsage');
+        } catch {
+          // Non-fatal: keep main time tracking functional
+        }
+      },
+    );
+
     return () => {
       unsubProjects();
       unsubCategories();
       unsubEntries();
       unsubAllowedUsers?.();
+      unsubAiUsage();
     };
   }, [user, accessStatus, isAdmin]);
 
@@ -847,9 +887,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Header */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+        {/* Row 1: Brand + Sync + Auth */}
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Brand */}
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
               <Clock className="h-5 w-5" />
@@ -862,44 +902,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right controls: Header Menu Icons + Sync + Auth */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {isApproved && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setIsProjectsOpen(true)}
-                  title="Projekte verwalten"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700"
-                >
-                  <FolderKanban className="h-4 w-4 text-indigo-600" />
-                  <span className="hidden md:inline">Projekte</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsCategoriesOpen(true)}
-                  title="Kategorien konfigurieren"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700"
-                >
-                  <Tag className="h-4 w-4 text-indigo-600" />
-                  <span className="hidden md:inline">Kategorien</span>
-                </button>
-
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setIsAccessOpen(true)}
-                    title="Google-Nutzer freigeben"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700"
-                  >
-                    <ShieldCheck className="h-4 w-4 text-indigo-600" />
-                    <span className="hidden md:inline">Freigaben</span>
-                  </button>
-                )}
-              </>
-            )}
-
+          <div className="flex items-center gap-2">
             {/* Sync / Offline Badge */}
             {!isOnline ? (
               <span
@@ -907,7 +910,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200"
               >
                 <WifiOff className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">Offline</span>
+                <span className="hidden sm:inline">Offline</span>
               </span>
             ) : hasPendingSync ? (
               <span
@@ -915,7 +918,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 ring-1 ring-sky-200"
               >
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                <span className="hidden lg:inline">Sync…</span>
+                <span className="hidden sm:inline">Sync…</span>
               </span>
             ) : (
               <span
@@ -923,13 +926,13 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200"
               >
                 <Wifi className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">Online</span>
+                <span className="hidden sm:inline">Online</span>
               </span>
             )}
 
             {/* Auth controls */}
             {authReady && user ? (
-              <div className="flex items-center gap-1.5 pl-1">
+              <div className="flex items-center gap-1.5 pl-0.5">
                 {user.photoURL ? (
                   <img
                     src={user.photoURL}
@@ -964,6 +967,58 @@ export default function App() {
             )}
           </div>
         </div>
+
+        {/* Row 2: Mobile-friendly Menu Icons Bar */}
+        {isApproved && (
+          <div className="border-t border-slate-100 bg-slate-50/70">
+            <nav
+              aria-label="Verwaltungsmenü"
+              className="mx-auto flex max-w-5xl flex-wrap items-center gap-1.5 px-4 py-2 sm:gap-2 sm:px-6"
+            >
+              <button
+                type="button"
+                onClick={() => setIsProjectsOpen(true)}
+                title="Projekte verwalten"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+              >
+                <FolderKanban className="h-3.5 w-3.5 text-indigo-600" />
+                <span>Projekte</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsCategoriesOpen(true)}
+                title="Kategorien konfigurieren"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+              >
+                <Tag className="h-3.5 w-3.5 text-indigo-600" />
+                <span>Kategorien</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsAiUsageOpen(true)}
+                title="KI-Kosten & Verbrauch anzeigen"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+              >
+                <Coins className="h-3.5 w-3.5 text-indigo-600" />
+                <span>KI-Kosten</span>
+              </button>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsAccessOpen(true)}
+                  title="Google-Nutzer freigeben"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>Freigaben</span>
+                </button>
+              )}
+            </nav>
+          </div>
+        )}
       </header>
 
       <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6">
@@ -1147,6 +1202,13 @@ export default function App() {
           isBusy={isBusy}
         />
       )}
+
+      <AiUsageModal
+        isOpen={isAiUsageOpen}
+        onClose={() => setIsAiUsageOpen(false)}
+        records={aiUsageRecords}
+        isAdmin={isAdmin}
+      />
 
       <NoteEditorModal
         entry={editingNoteEntry}

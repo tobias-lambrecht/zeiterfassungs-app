@@ -106,8 +106,9 @@ app.post('/api/polish-note', async (req, res) => {
       `\nOriginaltext:\n${rawText}`,
     ].join('\n');
 
+    const modelName = 'gemini-3.5-flash-lite';
     const response = await genai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
+      model: modelName,
       contents: prompt,
       config: {
         temperature: 0.2,
@@ -120,7 +121,40 @@ app.post('/api/polish-note', async (req, res) => {
       return res.status(502).json({ error: 'KI konnte keinen geglätteten Text erzeugen.' });
     }
 
-    return res.status(200).json({ polishedText });
+    const usageMeta = response.usageMetadata || {};
+    const promptTokens = Number(usageMeta.promptTokenCount || 0);
+    const candidateTokens = Number(usageMeta.candidatesTokenCount || 0);
+    const totalTokens = Number(usageMeta.totalTokenCount || promptTokens + candidateTokens);
+
+    // Estimated Gemini Flash-Lite API rates: $0.075 / 1M input tokens, $0.30 / 1M output tokens
+    const estimatedCostUsd =
+      (promptTokens / 1_000_000) * 0.075 + (candidateTokens / 1_000_000) * 0.3;
+
+    try {
+      await adminDb.collection('aiUsage').add({
+        ownerId: decoded.uid,
+        userEmail: (decoded.email || '').trim().toLowerCase(),
+        model: modelName,
+        promptTokens,
+        candidateTokens,
+        totalTokens,
+        estimatedCostUsd,
+        createdAt: Date.now(),
+      });
+    } catch (logErr) {
+      console.error('Failed to record AI usage:', logErr);
+    }
+
+    return res.status(200).json({
+      polishedText,
+      usage: {
+        model: modelName,
+        promptTokens,
+        candidateTokens,
+        totalTokens,
+        estimatedCostUsd,
+      },
+    });
   } catch (err) {
     console.error('Error in /api/polish-note:', err);
     return res.status(500).json({

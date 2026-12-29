@@ -10,6 +10,18 @@ export interface AllowedUser {
   createdAt: number;
 }
 
+export interface AiUsageRecord {
+  id: string;
+  ownerId: string;
+  userEmail: string;
+  model: string;
+  promptTokens: number;
+  candidateTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  createdAt: number;
+}
+
 export interface Project {
   id: string;
   ownerId: string;
