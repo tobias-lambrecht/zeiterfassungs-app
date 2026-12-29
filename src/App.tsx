@@ -1124,22 +1124,24 @@ export default function App() {
             />
 
             {/* KPI Summary Row */}
-            <section aria-label="Zeitübersicht" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-medium text-slate-500">Heute erfasst</p>
-                <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
+            <section aria-label="Zeitübersicht" className="grid grid-cols-3 gap-2.5 sm:gap-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs sm:p-4">
+                <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">Heute</p>
+                <p className="font-mono-timer mt-1 truncate text-base font-bold text-slate-900 sm:text-2xl">
                   {formatDurationCompact(todaySeconds)}
                 </p>
               </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-medium text-slate-500">Diese Woche</p>
-                <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
+              <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs sm:p-4">
+                <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">
+                  Diese Woche
+                </p>
+                <p className="font-mono-timer mt-1 truncate text-base font-bold text-slate-900 sm:text-2xl">
                   {formatDurationCompact(weekSeconds)}
                 </p>
               </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-medium text-slate-500">Gesamt erfasst</p>
-                <p className="font-mono-timer mt-1 text-2xl font-bold text-slate-900">
+              <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs sm:p-4">
+                <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">Gesamt</p>
+                <p className="font-mono-timer mt-1 truncate text-base font-bold text-slate-900 sm:text-2xl">
                   {formatDurationCompact(totalSeconds)}
                 </p>
               </div>

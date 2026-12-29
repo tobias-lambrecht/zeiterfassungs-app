@@ -242,16 +242,17 @@ export function TimerCard({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <div className="flex items-center gap-2.5 pt-1">
             {!runningTimer ? (
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={handleStart}
-                className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label={isAuthenticated ? 'Timer starten' : 'Anmelden und Timer starten'}
+                title={isAuthenticated ? 'Timer starten' : 'Anmelden & Timer starten'}
+                className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-indigo-600 px-5 text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Play className="h-4 w-4 fill-current" />
-                {isAuthenticated ? 'Timer starten' : 'Anmelden & Timer starten'}
+                <Play className="h-5 w-5 fill-current" />
               </button>
             ) : (
               <>
@@ -259,20 +260,21 @@ export function TimerCard({
                   type="button"
                   disabled={isBusy}
                   onClick={onStopAndBook}
-                  className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  aria-label="Timer stoppen und buchen"
+                  title="Stopp & Kommentar erfassen"
+                  className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-rose-600 px-5 text-white shadow-sm transition hover:bg-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Square className="h-4 w-4 fill-current" />
-                  Stopp &amp; Kommentar erfassen
+                  <Square className="h-5 w-5 fill-current" />
                 </button>
                 <button
                   type="button"
                   disabled={isBusy}
                   onClick={onDiscardTimer}
+                  aria-label="Laufenden Timer verwerfen"
                   title="Laufenden Timer verwerfen"
-                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
+                  className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
                 >
-                  <Trash2 className="h-4 w-4" />
-                  Verwerfen
+                  <Trash2 className="h-5 w-5" />
                 </button>
               </>
             )}
