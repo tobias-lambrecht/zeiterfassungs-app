@@ -11,6 +11,7 @@ import {
   Plus,
   Coffee,
   Scale,
+  FileText,
 } from 'lucide-react';
 import type { Category, Project, RunningTimer } from '../types';
 import {
@@ -205,6 +206,13 @@ export function TimerCard({
                       </span>
                     )}
                   </div>
+
+                  {timer.note && (
+                    <div className="mt-1 flex items-start gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 ring-1 ring-slate-200/70">
+                      <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                      <span className="line-clamp-2 break-words">{timer.note}</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Controls: Pause/Resume, Stop & Book, Discard */}

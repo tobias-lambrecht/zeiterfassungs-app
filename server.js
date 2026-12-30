@@ -53,24 +53,74 @@ async function isApprovedEmail(email, emailVerified) {
   return snap.exists;
 }
 
+async function verifyApprovedUser(req, res) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({ error: 'Anmeldung erforderlich.' });
+    return null;
+  }
+
+  let decoded;
+  try {
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch {
+    res.status(401).json({ error: 'Ungültige oder abgelaufene Sitzung.' });
+    return null;
+  }
+
+  const approved = await isApprovedEmail(decoded.email, decoded.email_verified);
+  if (!approved) {
+    res.status(403).json({ error: 'Dein Konto ist für diese App nicht freigegeben.' });
+    return null;
+  }
+
+  return decoded;
+}
+
+async function recordAiUsage(decoded, modelName, usageMeta) {
+  const promptTokens = Number(usageMeta?.promptTokenCount || 0);
+  const thoughtsTokens = Number(usageMeta?.thoughtsTokenCount || 0);
+  const candidateTokens = Number(usageMeta?.candidatesTokenCount || 0) + thoughtsTokens;
+  const totalTokens = Number(usageMeta?.totalTokenCount || promptTokens + candidateTokens);
+
+  // Gemini 3.5 Flash-Lite API rates: $0.30 / 1M input tokens, $2.50 / 1M output tokens (incl. thinking tokens)
+  const estimatedCostUsd =
+    (promptTokens / 1_000_000) * 0.3 + (candidateTokens / 1_000_000) * 2.5;
+
+  try {
+    await adminDb.collection('aiUsage').add({
+      ownerId: decoded.uid,
+      userEmail: (decoded.email || '').trim().toLowerCase(),
+      model: modelName,
+      promptTokens,
+      candidateTokens,
+      totalTokens,
+      estimatedCostUsd,
+      createdAt: Date.now(),
+    });
+  } catch (logErr) {
+    console.error('Failed to record AI usage:', logErr);
+  }
+
+  return {
+    model: modelName,
+    promptTokens,
+    candidateTokens,
+    totalTokens,
+    estimatedCostUsd,
+  };
+}
+
 app.post('/api/polish-note', async (req, res) => {
   try {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    if (!token) {
-      return res.status(401).json({ error: 'Anmeldung erforderlich.' });
-    }
+    const decoded = await verifyApprovedUser(req, res);
+    if (!decoded) return;
 
-    let decoded;
-    try {
-      decoded = await adminAuth.verifyIdToken(token);
-    } catch {
-      return res.status(401).json({ error: 'Ungültige oder abgelaufene Sitzung.' });
-    }
-
-    const approved = await isApprovedEmail(decoded.email, decoded.email_verified);
-    if (!approved) {
-      return res.status(403).json({ error: 'Dein Konto ist für diese App nicht freigegeben.' });
+    if (!genai) {
+      return res.status(503).json({
+        error: 'KI-Glättung ist auf diesem Server aktuell nicht konfiguriert.',
+      });
     }
 
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
@@ -121,45 +171,197 @@ app.post('/api/polish-note', async (req, res) => {
       return res.status(502).json({ error: 'KI konnte keinen geglätteten Text erzeugen.' });
     }
 
-    const usageMeta = response.usageMetadata || {};
-    const promptTokens = Number(usageMeta.promptTokenCount || 0);
-    const thoughtsTokens = Number(usageMeta.thoughtsTokenCount || 0);
-    const candidateTokens = Number(usageMeta.candidatesTokenCount || 0) + thoughtsTokens;
-    const totalTokens = Number(usageMeta.totalTokenCount || promptTokens + candidateTokens);
-
-    // Gemini 3.5 Flash-Lite API rates: $0.30 / 1M input tokens, $2.50 / 1M output tokens (incl. thinking tokens)
-    const estimatedCostUsd =
-      (promptTokens / 1_000_000) * 0.3 + (candidateTokens / 1_000_000) * 2.5;
-
-    try {
-      await adminDb.collection('aiUsage').add({
-        ownerId: decoded.uid,
-        userEmail: (decoded.email || '').trim().toLowerCase(),
-        model: modelName,
-        promptTokens,
-        candidateTokens,
-        totalTokens,
-        estimatedCostUsd,
-        createdAt: Date.now(),
-      });
-    } catch (logErr) {
-      console.error('Failed to record AI usage:', logErr);
-    }
+    const usage = await recordAiUsage(decoded, modelName, response.usageMetadata);
 
     return res.status(200).json({
       polishedText,
-      usage: {
-        model: modelName,
-        promptTokens,
-        candidateTokens,
-        totalTokens,
-        estimatedCostUsd,
-      },
+      usage,
     });
   } catch (err) {
     console.error('Error in /api/polish-note:', err);
     return res.status(500).json({
       error: 'KI-Glättung ist momentan nicht verfügbar. Bitte später erneut versuchen.',
+    });
+  }
+});
+
+const ALLOWED_VOICE_ACTIONS = new Set([
+  'start',
+  'pause',
+  'resume',
+  'stop',
+  'add_note',
+  'discard',
+  'status',
+  'unknown',
+]);
+
+app.post('/api/voice-command', async (req, res) => {
+  try {
+    const decoded = await verifyApprovedUser(req, res);
+    if (!decoded) return;
+
+    if (!genai) {
+      return res.status(503).json({
+        error: 'KI-Sprachverständnis ist auf diesem Server aktuell nicht konfiguriert.',
+      });
+    }
+
+    const transcript = typeof req.body?.transcript === 'string' ? req.body.transcript.trim() : '';
+    if (!transcript) {
+      return res.status(400).json({ error: 'Kein Sprachbefehl übermittelt.' });
+    }
+    if (transcript.length > 1500) {
+      return res.status(400).json({ error: 'Der Sprachbefehl ist zu lang (max. 1500 Zeichen).' });
+    }
+
+    const projects = Array.isArray(req.body?.projects)
+      ? req.body.projects
+          .filter((p) => typeof p?.id === 'string' && typeof p?.name === 'string')
+          .slice(0, 100)
+          .map((p) => ({ id: p.id.slice(0, 100), name: p.name.slice(0, 100) }))
+      : [];
+
+    const categories = Array.isArray(req.body?.categories)
+      ? req.body.categories
+          .filter((c) => typeof c?.id === 'string' && typeof c?.name === 'string')
+          .slice(0, 100)
+          .map((c) => ({ id: c.id.slice(0, 100), name: c.name.slice(0, 80) }))
+      : [];
+
+    const runningTimers = Array.isArray(req.body?.runningTimers)
+      ? req.body.runningTimers
+          .filter((t) => typeof t?.id === 'string')
+          .slice(0, 30)
+          .map((t) => ({
+            id: t.id.slice(0, 100),
+            projectId: typeof t.projectId === 'string' ? t.projectId.slice(0, 100) : null,
+            projectName: typeof t.projectName === 'string' ? t.projectName.slice(0, 100) : null,
+            categoryId: typeof t.categoryId === 'string' ? t.categoryId.slice(0, 100) : null,
+            categoryName: typeof t.categoryName === 'string' ? t.categoryName.slice(0, 80) : null,
+            isPaused: Boolean(t.isPaused),
+          }))
+      : [];
+
+    const prompt = [
+      'Du bist der Sprachsteuerungs-Parser einer deutschen Zeiterfassungs-App ("Zeitwerk").',
+      'Analysiere den gesprochenen Befehl des Nutzers und gib AUSSCHLIESSLICH ein gültiges JSON-Objekt mit genau diesem Schema zurück:',
+      '{',
+      '  "action": "start" | "pause" | "resume" | "stop" | "add_note" | "discard" | "status" | "unknown",',
+      '  "projectId": string | null,',
+      '  "unmatchedProjectQuery": string | null,',
+      '  "categoryId": string | null,',
+      '  "unmatchedCategoryQuery": string | null,',
+      '  "timerId": string | null,',
+      '  "applyToAll": boolean,',
+      '  "note": string | null,',
+      '  "appendNote": boolean,',
+      '  "explanation": string | null',
+      '}',
+      '',
+      'Regeln:',
+      '- Matche genannte Projekte/Kategorien fehlertolerant (auch bei kleinen Spracherkennungs-Fehlern oder Abkürzungen) auf die vorhandenen IDs.',
+      '- Wenn der Nutzer explizit ein Projekt oder eine Kategorie nennt, die NICHT in der Liste existiert, setze projectId/categoryId auf null und schreibe den genannten Namen in unmatchedProjectQuery/unmatchedCategoryQuery.',
+      '- Bei "pause", "resume", "stop", "discard" oder "add_note": wähle die passende timerId aus runningTimers (bei "pause" bevorzugt nicht pausiert, bei "resume" bevorzugt pausiert). Wenn "alle" gemeint sind, setze applyToAll=true und timerId=null.',
+      '- Wenn beim Starten, Stoppen oder als eigener Befehl ("add_note") eine Notiz / ein Kommentar / eine Tätigkeit genannt wird, schreibe den sauber bereinigten Notiztext in "note" (ohne Einleitungsphrasen wie "Notiz:" oder "mit der Notiz").',
+      '- Erfinde niemals Projekt-IDs, Kategorie-IDs oder Timer-IDs, die nicht in den Listen stehen.',
+      '',
+      `Aktive Projekte: ${JSON.stringify(projects)}`,
+      `Kategorien: ${JSON.stringify(categories)}`,
+      `Laufende Timer: ${JSON.stringify(runningTimers)}`,
+      `Gesprochener Befehl: ${JSON.stringify(transcript)}`,
+    ].join('\n');
+
+    const modelName = 'gemini-3.5-flash-lite';
+    const response = await genai.models.generateContent({
+      model: modelName,
+      contents: prompt,
+      config: {
+        temperature: 0.1,
+        maxOutputTokens: 512,
+        responseMimeType: 'application/json',
+      },
+    });
+
+    const rawJson = (response.text || '').trim();
+    let parsed;
+    try {
+      const cleaned = rawJson.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      parsed = JSON.parse(cleaned);
+    } catch {
+      return res.status(502).json({ error: 'KI-Antwort konnte nicht interpretiert werden.' });
+    }
+
+    const action = ALLOWED_VOICE_ACTIONS.has(parsed?.action) ? parsed.action : 'unknown';
+
+    const matchedProject =
+      typeof parsed?.projectId === 'string'
+        ? projects.find((p) => p.id === parsed.projectId)
+        : undefined;
+    const matchedCategory =
+      typeof parsed?.categoryId === 'string'
+        ? categories.find((c) => c.id === parsed.categoryId)
+        : undefined;
+    const matchedTimer =
+      typeof parsed?.timerId === 'string'
+        ? runningTimers.find((t) => t.id === parsed.timerId)
+        : undefined;
+
+    const note =
+      typeof parsed?.note === 'string' && parsed.note.trim()
+        ? parsed.note.trim().slice(0, 4000)
+        : undefined;
+
+    const unmatchedProjectQuery =
+      !matchedProject &&
+      typeof parsed?.unmatchedProjectQuery === 'string' &&
+      parsed.unmatchedProjectQuery.trim()
+        ? parsed.unmatchedProjectQuery.trim().slice(0, 100)
+        : undefined;
+
+    const unmatchedCategoryQuery =
+      !matchedCategory &&
+      typeof parsed?.unmatchedCategoryQuery === 'string' &&
+      parsed.unmatchedCategoryQuery.trim()
+        ? parsed.unmatchedCategoryQuery.trim().slice(0, 80)
+        : undefined;
+
+    const explanation =
+      typeof parsed?.explanation === 'string' && parsed.explanation.trim()
+        ? parsed.explanation.trim().slice(0, 300)
+        : undefined;
+
+    const usage = await recordAiUsage(decoded, modelName, response.usageMetadata);
+
+    return res.status(200).json({
+      intent: {
+        action,
+        projectId: matchedProject?.id,
+        projectName: matchedProject?.name,
+        unmatchedProjectQuery,
+        categoryId: matchedCategory?.id,
+        categoryName: matchedCategory?.name,
+        unmatchedCategoryQuery,
+        timerId: matchedTimer?.id,
+        applyToAll: Boolean(parsed?.applyToAll) || undefined,
+        note,
+        appendNote: Boolean(parsed?.appendNote) || undefined,
+        confidence:
+          action === 'unknown'
+            ? 'low'
+            : unmatchedProjectQuery || unmatchedCategoryQuery
+              ? 'medium'
+              : 'high',
+        source: 'ai',
+        rawTranscript: transcript,
+        explanation,
+      },
+      usage,
+    });
+  } catch (err) {
+    console.error('Error in /api/voice-command:', err);
+    return res.status(500).json({
+      error: 'KI-Sprachverständnis ist momentan nicht verfügbar.',
     });
   }
 });

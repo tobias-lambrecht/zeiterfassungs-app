@@ -27,6 +27,7 @@ import {
   Coins,
   Lock,
   Scale,
+  Mic,
 } from 'lucide-react';
 import {
   auth,
@@ -47,7 +48,13 @@ import {
   type RunningTimer,
   type TimeEntry,
 } from './types';
-import { formatDurationHoursNumber, isInCurrentWeek, isSameDay } from './utils/time';
+import {
+  formatDurationCompact,
+  formatDurationHoursNumber,
+  getTimerElapsedSeconds,
+  isInCurrentWeek,
+  isSameDay,
+} from './utils/time';
 import { computeLegalSmoothing } from './utils/legalSmoothing';
 import { TimerCard } from './components/TimerCard';
 import { TimeEntriesList } from './components/TimeEntriesList';
@@ -57,6 +64,11 @@ import { AccessControlModal } from './components/AccessControlModal';
 import { AiUsageModal } from './components/AiUsageModal';
 import { NoteEditorModal } from './components/NoteEditorModal';
 import { LegalSmoothingModal } from './components/LegalSmoothingModal';
+import {
+  VoiceControlBar,
+  type VoiceExecutionFeedback,
+} from './components/VoiceControlBar';
+import type { VoiceCommandContext, VoiceCommandIntent } from './utils/voiceCommands';
 
 function timersStorageKey(uid: string): string {
   return `zeitwerk_running_timers_${uid}`;
@@ -174,6 +186,7 @@ export default function App() {
   const [isAiUsageOpen, setIsAiUsageOpen] = useState(false);
   const [editingNoteEntry, setEditingNoteEntry] = useState<TimeEntry | null>(null);
   const [editingNoteIsNew, setEditingNoteIsNew] = useState(false);
+  const [voiceTriggerCount, setVoiceTriggerCount] = useState(0);
 
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [isBusy, setIsBusy] = useState(false);
@@ -832,10 +845,14 @@ export default function App() {
   };
 
   // --- Timers (unlimited parallel timers + Pause/Resume) ---
-  const handleStartTimer = async (projectId: string, categoryId: string) => {
+  const handleStartTimer = async (
+    projectId: string,
+    categoryId: string,
+    initialNote = '',
+  ): Promise<RunningTimer | null> => {
     setErrorMessage(null);
     const currentUser = await ensureSignedIn();
-    if (!currentUser) return;
+    if (!currentUser) return null;
 
     const project = projectId ? activeProjects.find((p) => p.id === projectId) : undefined;
     const category = categoryId ? categoriesById[categoryId] : undefined;
@@ -846,7 +863,7 @@ export default function App() {
       projectName: project?.name,
       categoryId: category?.id,
       categoryName: category?.name,
-      note: '',
+      note: initialNote.trim().slice(0, 4000),
       startTime: Date.now(),
       isPaused: false,
       accumulatedPausedMs: 0,
@@ -856,6 +873,23 @@ export default function App() {
     setRunningTimers((prev) => {
       const next = [nextTimer, ...prev];
       saveRunningTimers(currentUser.uid, next);
+      return next;
+    });
+    return nextTimer;
+  };
+
+  const handleSetTimerNote = (timerId: string, note: string, append = false) => {
+    if (!user) return;
+    const trimmed = note.trim();
+    if (!trimmed) return;
+    setRunningTimers((prev) => {
+      const next = prev.map((t) => {
+        if (t.id !== timerId) return t;
+        const combined =
+          append && t.note.trim() ? `${t.note.trim()}\n${trimmed}` : trimmed;
+        return { ...t, note: combined.slice(0, 4000) };
+      });
+      saveRunningTimers(user.uid, next);
       return next;
     });
   };
@@ -909,14 +943,17 @@ export default function App() {
     });
   };
 
-  const handleStopAndBook = async (timerId: string) => {
+  const handleStopAndBook = async (
+    timerId: string,
+    options?: { note?: string; skipNoteModal?: boolean },
+  ): Promise<TimeEntry | null> => {
     const targetTimer = runningTimers.find((t) => t.id === timerId);
-    if (!targetTimer) return;
+    if (!targetTimer) return null;
     setIsBusy(true);
     setErrorMessage(null);
     try {
       const currentUser = await ensureSignedIn();
-      if (!currentUser) return;
+      if (!currentUser) return null;
 
       const endTime = Date.now();
       const liveCat = targetTimer.categoryId ? categoriesById[targetTimer.categoryId] : undefined;
@@ -948,6 +985,17 @@ export default function App() {
           ? finalPauses.reduce((sum, p) => sum + p.durationSeconds, 0)
           : 0;
 
+      const existingNote = (targetTimer.note || '').trim();
+      const incomingNote = (options?.note || '').trim();
+      let finalNote = existingNote;
+      if (incomingNote) {
+        finalNote =
+          existingNote && !incomingNote.includes(existingNote)
+            ? `${existingNote}\n${incomingNote}`
+            : incomingNote;
+      }
+      finalNote = finalNote.slice(0, 4000);
+
       const payload: Record<string, unknown> = {
         ownerId: currentUser.uid,
         startTime: targetTimer.startTime,
@@ -964,6 +1012,9 @@ export default function App() {
         payload.categoryId = targetTimer.categoryId;
         payload.categoryName = targetTimer.categoryName.slice(0, 80);
       }
+      if (finalNote) {
+        payload.note = finalNote;
+      }
       if (shouldTrackPauses && finalPauses.length > 0) {
         payload.pauses = finalPauses;
         payload.totalPauseSeconds = totalPauseSeconds;
@@ -977,15 +1028,14 @@ export default function App() {
 
       const newRef = await addDoc(collection(db, 'timeEntries'), payload);
 
-      // Immediately open the full-text / voice comment modal for this booked entry
-      setEditingNoteEntry({
+      const createdEntry: TimeEntry = {
         id: newRef.id,
         ownerId: currentUser.uid,
         projectId: targetTimer.projectId,
         projectName: targetTimer.projectName,
         categoryId: targetTimer.categoryId,
         categoryName: targetTimer.categoryName,
-        note: '',
+        note: finalNote || undefined,
         startTime: targetTimer.startTime,
         endTime: Math.max(endTime, targetTimer.startTime),
         durationSeconds,
@@ -993,14 +1043,22 @@ export default function App() {
         totalPauseSeconds: totalPauseSeconds > 0 ? totalPauseSeconds : undefined,
         createdAt: endTime,
         updatedAt: endTime,
-      });
-      setEditingNoteIsNew(true);
+      };
+
+      if (!options?.skipNoteModal) {
+        // Immediately open the full-text / voice comment modal for this booked entry
+        setEditingNoteEntry(createdEntry);
+        setEditingNoteIsNew(true);
+      }
+
+      return createdEntry;
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.CREATE, 'timeEntries');
       } catch {
         setErrorMessage('Zeitbuchung konnte nicht gespeichert werden.');
       }
+      return null;
     } finally {
       setIsBusy(false);
     }
@@ -1062,6 +1120,375 @@ export default function App() {
       throw new Error(data.error || 'KI-Glättung fehlgeschlagen.');
     }
     return data.polishedText;
+  };
+
+  // --- Voice Command Parsing (Gemini) & Execution ---
+  const handleParseVoiceCommandWithAi = async (
+    transcript: string,
+    context: VoiceCommandContext,
+  ): Promise<VoiceCommandIntent> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      throw new Error('Bitte melde dich zuerst an.');
+    }
+    const idToken = await currentUser.getIdToken();
+    const res = await fetch('/api/voice-command', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        transcript,
+        projects: context.activeProjects,
+        categories: context.categories,
+        runningTimers: context.runningTimers,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      intent?: VoiceCommandIntent;
+      error?: string;
+    };
+    if (!res.ok || !data.intent) {
+      throw new Error(data.error || 'KI-Sprachverständnis fehlgeschlagen.');
+    }
+    return data.intent;
+  };
+
+  const describeTimerLabel = (timer: RunningTimer): string => {
+    const parts = [
+      timer.projectName ? `Projekt ${timer.projectName}` : 'Ohne Projekt',
+      timer.categoryName ? `Kategorie ${timer.categoryName}` : '',
+    ].filter(Boolean);
+    return parts.join(' · ');
+  };
+
+  const handleExecuteVoiceIntent = async (
+    intent: VoiceCommandIntent,
+  ): Promise<VoiceExecutionFeedback> => {
+    const base = {
+      transcript: intent.rawTranscript,
+      source: intent.source,
+    };
+
+    switch (intent.action) {
+      case 'start': {
+        if (intent.unmatchedProjectQuery || intent.unmatchedCategoryQuery) {
+          const missing: string[] = [];
+          if (intent.unmatchedProjectQuery) {
+            missing.push(`Projekt „${intent.unmatchedProjectQuery}“`);
+          }
+          if (intent.unmatchedCategoryQuery) {
+            missing.push(`Kategorie „${intent.unmatchedCategoryQuery}“`);
+          }
+          const msg = `${missing.join(' und ')} wurde nicht gefunden. Bitte prüfe den Namen oder lege es zuerst an.`;
+          return { ...base, status: 'warning', message: msg };
+        }
+
+        const hasExplicitTarget = Boolean(intent.projectId || intent.categoryId);
+        const targetProjectId = hasExplicitTarget
+          ? intent.projectId || ''
+          : selectedProjectId;
+        const targetCategoryId = hasExplicitTarget
+          ? intent.categoryId || ''
+          : selectedCategoryId;
+
+        if (intent.projectId) setSelectedProjectId(intent.projectId);
+        if (intent.categoryId) setSelectedCategoryId(intent.categoryId);
+
+        const started = await handleStartTimer(
+          targetProjectId,
+          targetCategoryId,
+          intent.note || '',
+        );
+        if (!started) {
+          return {
+            ...base,
+            status: 'error',
+            message: 'Bitte melde dich zuerst an, um eine Zeiterfassung zu starten.',
+          };
+        }
+
+        const label = describeTimerLabel(started);
+        const noteSuffix = started.note ? ` · Notiz: „${started.note}“` : '';
+        return {
+          ...base,
+          status: 'success',
+          message: `Zeiterfassung gestartet: ${label}${noteSuffix}`,
+          spokenMessage: `Zeiterfassung gestartet für ${label}.`,
+        };
+      }
+
+      case 'pause': {
+        const activeTimers = runningTimers.filter((t) => !t.isPaused);
+        if (activeTimers.length === 0) {
+          return {
+            ...base,
+            status: 'warning',
+            message:
+              runningTimers.length > 0
+                ? 'Alle laufenden Zeiterfassungen sind bereits pausiert.'
+                : 'Es läuft aktuell keine Zeiterfassung zum Pausieren.',
+          };
+        }
+
+        if (intent.applyToAll) {
+          for (const t of activeTimers) {
+            handleTogglePauseTimer(t.id);
+          }
+          return {
+            ...base,
+            status: 'success',
+            message:
+              activeTimers.length === 1
+                ? `Zeiterfassung pausiert: ${describeTimerLabel(activeTimers[0])}`
+                : `${activeTimers.length} laufende Zeiterfassungen pausiert.`,
+            spokenMessage:
+              activeTimers.length === 1
+                ? 'Zeiterfassung pausiert.'
+                : `${activeTimers.length} Zeiterfassungen pausiert.`,
+          };
+        }
+
+        const target =
+          (intent.timerId && activeTimers.find((t) => t.id === intent.timerId)) ||
+          activeTimers[0];
+        handleTogglePauseTimer(target.id);
+        const label = describeTimerLabel(target);
+        return {
+          ...base,
+          status: 'success',
+          message: `Zeiterfassung pausiert: ${label}`,
+          spokenMessage: `Zeiterfassung pausiert für ${label}.`,
+        };
+      }
+
+      case 'resume': {
+        const pausedTimers = runningTimers.filter((t) => t.isPaused);
+        if (pausedTimers.length === 0) {
+          return {
+            ...base,
+            status: 'warning',
+            message: 'Es ist aktuell keine Zeiterfassung pausiert.',
+          };
+        }
+
+        if (intent.applyToAll) {
+          for (const t of pausedTimers) {
+            handleTogglePauseTimer(t.id);
+          }
+          return {
+            ...base,
+            status: 'success',
+            message:
+              pausedTimers.length === 1
+                ? `Zeiterfassung fortgesetzt: ${describeTimerLabel(pausedTimers[0])}`
+                : `${pausedTimers.length} pausierte Zeiterfassungen fortgesetzt.`,
+            spokenMessage:
+              pausedTimers.length === 1
+                ? 'Zeiterfassung fortgesetzt.'
+                : `${pausedTimers.length} Zeiterfassungen fortgesetzt.`,
+          };
+        }
+
+        const target =
+          (intent.timerId && pausedTimers.find((t) => t.id === intent.timerId)) ||
+          pausedTimers[0];
+        handleTogglePauseTimer(target.id);
+        const label = describeTimerLabel(target);
+        return {
+          ...base,
+          status: 'success',
+          message: `Zeiterfassung fortgesetzt: ${label}`,
+          spokenMessage: `Zeiterfassung fortgesetzt für ${label}.`,
+        };
+      }
+
+      case 'stop': {
+        if (runningTimers.length === 0) {
+          return {
+            ...base,
+            status: 'warning',
+            message: 'Es läuft aktuell keine Zeiterfassung zum Stoppen.',
+          };
+        }
+
+        if (intent.applyToAll && runningTimers.length > 1) {
+          let lastBooked: TimeEntry | null = null;
+          let count = 0;
+          for (const t of runningTimers) {
+            const booked = await handleStopAndBook(t.id, {
+              note: intent.note,
+              skipNoteModal: true,
+            });
+            if (booked) {
+              lastBooked = booked;
+              count += 1;
+            }
+          }
+          return {
+            ...base,
+            status: 'success',
+            message: `${count} Zeiterfassungen gestoppt und gebucht.${intent.note ? ` Notiz: „${intent.note}“` : ''}`,
+            spokenMessage: `${count} Zeiterfassungen gestoppt und gebucht.`,
+            bookedEntry: lastBooked || undefined,
+            needsNoteFollowUp: Boolean(lastBooked && !lastBooked.note),
+          };
+        }
+
+        const target =
+          (intent.timerId && runningTimers.find((t) => t.id === intent.timerId)) ||
+          runningTimers[0];
+        const booked = await handleStopAndBook(target.id, {
+          note: intent.note,
+          skipNoteModal: true,
+        });
+        if (!booked) {
+          return {
+            ...base,
+            status: 'error',
+            message: 'Die Zeiterfassung konnte nicht gestoppt und gespeichert werden.',
+          };
+        }
+
+        const label = describeTimerLabel(target);
+        const duration = formatDurationCompact(booked.durationSeconds);
+        if (booked.note) {
+          return {
+            ...base,
+            status: 'success',
+            message: `Gestoppt & gebucht (${duration}): ${label} · Notiz: „${booked.note}“`,
+            spokenMessage: `Zeiterfassung für ${label} gestoppt und mit Notiz gespeichert.`,
+            bookedEntry: booked,
+            needsNoteFollowUp: false,
+          };
+        }
+
+        return {
+          ...base,
+          status: 'success',
+          message: `Gestoppt & gebucht (${duration}): ${label}. Möchtest du noch eine Notiz diktieren?`,
+          spokenMessage: `Zeiterfassung für ${label} gestoppt und gebucht. Du kannst jetzt eine Notiz diktieren.`,
+          bookedEntry: booked,
+          needsNoteFollowUp: true,
+        };
+      }
+
+      case 'add_note': {
+        const noteText = (intent.note || '').trim();
+        if (!noteText) {
+          return {
+            ...base,
+            status: 'warning',
+            message: 'Es wurde kein Notiztext erkannt. Sage z. B. „Notiz: Gespräch mit Kunde“.',
+          };
+        }
+
+        if (runningTimers.length > 0) {
+          const target =
+            (intent.timerId && runningTimers.find((t) => t.id === intent.timerId)) ||
+            runningTimers[0];
+          handleSetTimerNote(target.id, noteText, Boolean(intent.appendNote));
+          const label = describeTimerLabel(target);
+          return {
+            ...base,
+            status: 'success',
+            message: `Notiz am laufenden Timer (${label}) gespeichert: „${noteText}“`,
+            spokenMessage: 'Notiz am laufenden Timer gespeichert.',
+          };
+        }
+
+        if (entries.length > 0) {
+          const latest = entries[0];
+          const nextNote =
+            intent.appendNote && latest.note?.trim()
+              ? `${latest.note.trim()}\n${noteText}`
+              : noteText;
+          await handleUpdateEntryNote(latest.id, nextNote);
+          const updatedEntry: TimeEntry = { ...latest, note: nextNote };
+          return {
+            ...base,
+            status: 'success',
+            message: `Notiz zur letzten Buchung gespeichert: „${noteText}“`,
+            spokenMessage: 'Notiz zur letzten Buchung gespeichert.',
+            bookedEntry: updatedEntry,
+            needsNoteFollowUp: false,
+          };
+        }
+
+        return {
+          ...base,
+          status: 'warning',
+          message: 'Kein laufender Timer und keine Buchung vorhanden, um eine Notiz zu speichern.',
+        };
+      }
+
+      case 'discard': {
+        if (runningTimers.length === 0) {
+          return {
+            ...base,
+            status: 'warning',
+            message: 'Es läuft aktuell keine Zeiterfassung zum Verwerfen.',
+          };
+        }
+
+        const targets = intent.applyToAll
+          ? runningTimers
+          : [
+              (intent.timerId && runningTimers.find((t) => t.id === intent.timerId)) ||
+                runningTimers[0],
+            ];
+
+        const label =
+          targets.length === 1
+            ? describeTimerLabel(targets[0])
+            : `${targets.length} laufende Timer`;
+        return {
+          ...base,
+          status: 'warning',
+          message: `Soll wirklich verworfen werden (ohne Buchung): ${label}?`,
+          spokenMessage: `Bitte bestätige das Verwerfen für ${label}.`,
+          pendingDiscardTimers: targets,
+        };
+      }
+
+      case 'status': {
+        const now = Date.now();
+        const todayFormatted = formatDurationCompact(todaySeconds);
+        if (runningTimers.length === 0) {
+          return {
+            ...base,
+            status: 'success',
+            message: `Aktuell läuft kein Timer. Heute gebucht: ${todayFormatted}.`,
+            spokenMessage: `Aktuell läuft kein Timer. Heute wurden ${todayFormatted} gebucht.`,
+          };
+        }
+
+        const details = runningTimers
+          .map((t) => {
+            const elapsed = formatDurationCompact(getTimerElapsedSeconds(t, now));
+            const state = t.isPaused ? 'pausiert' : 'läuft';
+            return `${describeTimerLabel(t)} (${state}, ${elapsed})`;
+          })
+          .join('; ');
+
+        return {
+          ...base,
+          status: 'success',
+          message: `Aktiv (${runningTimers.length}): ${details}. Heute gebucht: ${todayFormatted}.`,
+          spokenMessage: `${runningTimers.length === 1 ? 'Ein Timer ist aktiv' : `${runningTimers.length} Timer sind aktiv`}: ${details}. Heute gebucht: ${todayFormatted}.`,
+        };
+      }
+
+      default:
+        return {
+          ...base,
+          status: 'warning',
+          message:
+            intent.explanation ||
+            'Befehl nicht eindeutig erkannt. Sage z. B. „Starte Projekt XY in Kategorie Z“, „Pausiere die Zeiterfassung“ oder „Stoppe die Zeiterfassung, Notiz: …“.',
+        };
+    }
   };
 
   const handleDeleteEntry = async (entryId: string) => {
@@ -1239,6 +1666,16 @@ export default function App() {
                 <span>KI-Kosten</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setVoiceTriggerCount((c) => c + 1)}
+                title="Sprachsteuerung starten (Alt + V)"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-100"
+              >
+                <Mic className="h-3.5 w-3.5 text-indigo-600" />
+                <span>Sprache</span>
+              </button>
+
               {isAdmin && (
                 <button
                   type="button"
@@ -1338,6 +1775,29 @@ export default function App() {
           </section>
         ) : (
           <>
+            {/* Voice Control Bar */}
+            <VoiceControlBar
+              activeProjects={activeProjects}
+              categories={categories}
+              runningTimers={runningTimers}
+              isOnline={isOnline}
+              isAuthenticated={Boolean(user && isApproved)}
+              isBusy={isBusy}
+              externalTriggerCount={voiceTriggerCount}
+              onParseWithAi={handleParseVoiceCommandWithAi}
+              onExecuteIntent={handleExecuteVoiceIntent}
+              onSaveFollowUpNote={handleUpdateEntryNote}
+              onOpenNoteEditor={(entry) => {
+                setEditingNoteEntry(entry);
+                setEditingNoteIsNew(false);
+              }}
+              onConfirmDiscardTimers={(timerIds) => {
+                for (const id of timerIds) {
+                  handleDiscardTimer(id);
+                }
+              }}
+            />
+
             {/* Hero Start-Stop Timers (unlimited parallel) */}
             <TimerCard
               activeProjects={activeProjects}
@@ -1347,9 +1807,13 @@ export default function App() {
               selectedCategoryId={selectedCategoryId}
               onSelectProject={setSelectedProjectId}
               onSelectCategory={setSelectedCategoryId}
-              onStartTimer={handleStartTimer}
+              onStartTimer={async (projectId, categoryId) => {
+                await handleStartTimer(projectId, categoryId);
+              }}
               onTogglePauseTimer={handleTogglePauseTimer}
-              onStopAndBook={handleStopAndBook}
+              onStopAndBook={async (timerId) => {
+                await handleStopAndBook(timerId);
+              }}
               onDiscardTimer={handleDiscardTimer}
               onOpenProjectsModal={() => setIsProjectsOpen(true)}
               onOpenCategoriesModal={() => setIsCategoriesOpen(true)}
