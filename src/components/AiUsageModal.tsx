@@ -164,8 +164,9 @@ export function AiUsageModal({ isOpen, onClose, records, isAdmin }: AiUsageModal
               </div>
             </div>
             <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
-              Richtwert auf Basis der gemessenen Tokens (ca. 0,075 $ / 1 Mio. Eingabe-Tokens,
-              0,30 $ / 1 Mio. Ausgabe-Tokens). Die genaue Abrechnung findest du im{' '}
+              Richtwert auf Basis der gemessenen Tokens für Gemini 3.5 Flash-Lite (0,30 $ / 1 Mio.
+              Eingabe-Tokens, 2,50 $ / 1 Mio. Ausgabe-Tokens inkl. Thinking-Tokens). Die genaue
+              Abrechnung findest du im{' '}
               <a
                 href="https://aistudio.google.com/"
                 target="_blank"

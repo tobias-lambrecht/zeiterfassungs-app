@@ -123,12 +123,13 @@ app.post('/api/polish-note', async (req, res) => {
 
     const usageMeta = response.usageMetadata || {};
     const promptTokens = Number(usageMeta.promptTokenCount || 0);
-    const candidateTokens = Number(usageMeta.candidatesTokenCount || 0);
+    const thoughtsTokens = Number(usageMeta.thoughtsTokenCount || 0);
+    const candidateTokens = Number(usageMeta.candidatesTokenCount || 0) + thoughtsTokens;
     const totalTokens = Number(usageMeta.totalTokenCount || promptTokens + candidateTokens);
 
-    // Estimated Gemini Flash-Lite API rates: $0.075 / 1M input tokens, $0.30 / 1M output tokens
+    // Gemini 3.5 Flash-Lite API rates: $0.30 / 1M input tokens, $2.50 / 1M output tokens (incl. thinking tokens)
     const estimatedCostUsd =
-      (promptTokens / 1_000_000) * 0.075 + (candidateTokens / 1_000_000) * 0.3;
+      (promptTokens / 1_000_000) * 0.3 + (candidateTokens / 1_000_000) * 2.5;
 
     try {
       await adminDb.collection('aiUsage').add({
