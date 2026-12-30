@@ -15,6 +15,7 @@ export interface AiUsageRecord {
   ownerId: string;
   userEmail: string;
   model: string;
+  feature?: 'polish_note' | 'voice_command' | string;
   promptTokens: number;
   candidateTokens: number;
   totalTokens: number;

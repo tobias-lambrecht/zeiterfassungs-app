@@ -38,7 +38,6 @@ export interface VoiceExecutionFeedback {
   transcript: string;
   source: 'local' | 'ai';
   bookedEntry?: TimeEntry;
-  needsNoteFollowUp?: boolean;
   pendingDiscardTimers?: RunningTimer[];
 }
 
@@ -55,7 +54,6 @@ interface VoiceControlBarProps {
     context: VoiceCommandContext,
   ) => Promise<VoiceCommandIntent>;
   onExecuteIntent: (intent: VoiceCommandIntent) => Promise<VoiceExecutionFeedback>;
-  onSaveFollowUpNote: (entryId: string, note: string) => Promise<void>;
   onOpenNoteEditor: (entry: TimeEntry) => void;
   onConfirmDiscardTimers: (timerIds: string[]) => void;
 }
@@ -84,17 +82,14 @@ export function VoiceControlBar({
   externalTriggerCount = 0,
   onParseWithAi,
   onExecuteIntent,
-  onSaveFollowUpNote,
   onOpenNoteEditor,
   onConfirmDiscardTimers,
 }: VoiceControlBarProps) {
   const [isListening, setIsListening] = useState(false);
-  const [listenMode, setListenMode] = useState<'command' | 'note'>('command');
   const [isProcessing, setIsProcessing] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [manualInput, setManualInput] = useState('');
   const [feedback, setFeedback] = useState<VoiceExecutionFeedback | null>(null);
-  const [followUpNoteText, setFollowUpNoteText] = useState('');
   const [showHelp, setShowHelp] = useState(false);
 
   const [ttsEnabled, setTtsEnabled] = useState(() => loadBoolPref(TTS_STORAGE_KEY, true));
@@ -103,7 +98,6 @@ export function VoiceControlBar({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalBufferRef = useRef('');
   const latestInterimRef = useRef('');
-  const listenModeRef = useRef<'command' | 'note'>('command');
   const lastTriggerRef = useRef(externalTriggerCount);
 
   const speechSupported = isSpeechRecognitionSupported();
@@ -194,7 +188,6 @@ export function VoiceControlBar({
 
         const result = await onExecuteIntent(intent);
         setFeedback(result);
-        setFollowUpNoteText(result.bookedEntry?.note || '');
         announce(result.spokenMessage || result.message);
       } catch (err) {
         const msg =
@@ -225,160 +218,113 @@ export function VoiceControlBar({
     ],
   );
 
-  const handleSaveFollowUp = useCallback(
-    async (entry: TimeEntry, noteText: string) => {
-      const trimmed = noteText.trim();
-      if (!trimmed) return;
-      setIsProcessing(true);
-      try {
-        await onSaveFollowUpNote(entry.id, trimmed);
-        const updatedEntry: TimeEntry = { ...entry, note: trimmed };
-        setFeedback({
-          status: 'success',
-          message: `Notiz gespeichert: „${trimmed}“`,
-          spokenMessage: 'Notiz wurde gespeichert.',
-          transcript: trimmed,
-          source: 'local',
-          bookedEntry: updatedEntry,
-          needsNoteFollowUp: false,
-        });
-        setFollowUpNoteText('');
-        announce('Notiz wurde gespeichert.');
-      } catch {
-        setFeedback({
-          status: 'error',
-          message: 'Notiz konnte nicht gespeichert werden.',
-          transcript: trimmed,
-          source: 'local',
-          bookedEntry: entry,
-          needsNoteFollowUp: true,
-        });
-      } finally {
-        setIsProcessing(false);
-      }
-    },
-    [onSaveFollowUpNote, announce],
-  );
+  const startListening = useCallback(() => {
+    if (isListening) {
+      stopListening();
+      return;
+    }
 
-  const startListening = useCallback(
-    (mode: 'command' | 'note' = 'command') => {
-      if (isListening) {
-        stopListening();
-        return;
-      }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setFeedback({
+        status: 'error',
+        message:
+          'Spracherkennung wird von diesem Browser nicht unterstützt. Nutze Chrome, Edge oder Safari – oder tippe den Befehl direkt ein.',
+        transcript: '',
+        source: 'local',
+      });
+      return;
+    }
 
-      const Ctor = getSpeechRecognitionCtor();
-      if (!Ctor) {
-        setFeedback({
-          status: 'error',
-          message:
-            'Spracherkennung wird von diesem Browser nicht unterstützt. Nutze Chrome, Edge oder Safari – oder tippe den Befehl direkt ein.',
-          transcript: '',
-          source: 'local',
-        });
-        return;
-      }
+    stopSpeaking();
+    finalBufferRef.current = '';
+    latestInterimRef.current = '';
+    setLiveTranscript('');
 
-      stopSpeaking();
-      finalBufferRef.current = '';
-      latestInterimRef.current = '';
-      listenModeRef.current = mode;
-      setListenMode(mode);
-      setLiveTranscript('');
+    try {
+      const recognition = new Ctor();
+      recognition.lang = 'de-DE';
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
 
-      try {
-        const recognition = new Ctor();
-        recognition.lang = 'de-DE';
-        recognition.continuous = false;
-        recognition.interimResults = true;
-        recognition.maxAlternatives = 1;
-
-        recognition.onresult = (event) => {
-          let finalChunk = '';
-          let interimChunk = '';
-          for (let i = event.resultIndex; i < event.results.length; i += 1) {
-            const result = event.results[i];
-            const transcript = result[0]?.transcript || '';
-            if (result.isFinal) {
-              finalChunk += transcript;
-            } else {
-              interimChunk += transcript;
-            }
-          }
-
-          if (finalChunk.trim()) {
-            finalBufferRef.current = `${finalBufferRef.current} ${finalChunk}`.trim();
-          }
-          latestInterimRef.current = interimChunk.trim();
-          setLiveTranscript(
-            `${finalBufferRef.current} ${latestInterimRef.current}`.trim(),
-          );
-        };
-
-        recognition.onerror = (event) => {
-          setIsListening(false);
-          recognitionRef.current = null;
-          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-            setFeedback({
-              status: 'error',
-              message:
-                'Mikrofonzugriff wurde verweigert. Bitte erlaube das Mikrofon in den Browser-Einstellungen.',
-              transcript: '',
-              source: 'local',
-            });
-          } else if (event.error === 'no-speech') {
-            setFeedback({
-              status: 'warning',
-              message: 'Keine Sprache erkannt. Bitte sprich direkt nach dem Klick auf das Mikrofon.',
-              transcript: '',
-              source: 'local',
-            });
-          } else if (event.error !== 'aborted') {
-            setFeedback({
-              status: 'error',
-              message: `Spracherkennung unterbrochen (${event.error}). Bitte erneut versuchen.`,
-              transcript: '',
-              source: 'local',
-            });
-          }
-        };
-
-        recognition.onend = () => {
-          setIsListening(false);
-          recognitionRef.current = null;
-          const spoken = (finalBufferRef.current || latestInterimRef.current).trim();
-          finalBufferRef.current = '';
-          latestInterimRef.current = '';
-          if (!spoken) return;
-
-          if (listenModeRef.current === 'note') {
-            setFollowUpNoteText((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+      recognition.onresult = (event) => {
+        let finalChunk = '';
+        let interimChunk = '';
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const result = event.results[i];
+          const transcript = result[0]?.transcript || '';
+          if (result.isFinal) {
+            finalChunk += transcript;
           } else {
-            void processTranscript(spoken);
+            interimChunk += transcript;
           }
-        };
+        }
 
-        recognitionRef.current = recognition;
-        recognition.start();
-        setIsListening(true);
-      } catch {
+        if (finalChunk.trim()) {
+          finalBufferRef.current = `${finalBufferRef.current} ${finalChunk}`.trim();
+        }
+        latestInterimRef.current = interimChunk.trim();
+        setLiveTranscript(`${finalBufferRef.current} ${latestInterimRef.current}`.trim());
+      };
+
+      recognition.onerror = (event) => {
         setIsListening(false);
-        setFeedback({
-          status: 'error',
-          message: 'Spracherkennung konnte nicht gestartet werden.',
-          transcript: '',
-          source: 'local',
-        });
-      }
-    },
-    [isListening, stopListening, processTranscript],
-  );
+        recognitionRef.current = null;
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          setFeedback({
+            status: 'error',
+            message:
+              'Mikrofonzugriff wurde verweigert. Bitte erlaube das Mikrofon in den Browser-Einstellungen.',
+            transcript: '',
+            source: 'local',
+          });
+        } else if (event.error === 'no-speech') {
+          setFeedback({
+            status: 'warning',
+            message: 'Keine Sprache erkannt. Bitte sprich direkt nach dem Klick auf das Mikrofon.',
+            transcript: '',
+            source: 'local',
+          });
+        } else if (event.error !== 'aborted') {
+          setFeedback({
+            status: 'error',
+            message: `Spracherkennung unterbrochen (${event.error}). Bitte erneut versuchen.`,
+            transcript: '',
+            source: 'local',
+          });
+        }
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+        recognitionRef.current = null;
+        const spoken = (finalBufferRef.current || latestInterimRef.current).trim();
+        finalBufferRef.current = '';
+        latestInterimRef.current = '';
+        if (!spoken) return;
+        void processTranscript(spoken);
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+      setIsListening(true);
+    } catch {
+      setIsListening(false);
+      setFeedback({
+        status: 'error',
+        message: 'Spracherkennung konnte nicht gestartet werden.',
+        transcript: '',
+        source: 'local',
+      });
+    }
+  }, [isListening, stopListening, processTranscript]);
 
   // Allow external trigger (e.g. header mic button)
   useEffect(() => {
     if (externalTriggerCount > lastTriggerRef.current) {
       lastTriggerRef.current = externalTriggerCount;
-      startListening('command');
+      startListening();
     }
   }, [externalTriggerCount, startListening]);
 
@@ -389,7 +335,7 @@ export function VoiceControlBar({
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
         e.preventDefault();
-        startListening('command');
+        startListening();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -420,23 +366,21 @@ export function VoiceControlBar({
 
   const exampleCommands = [
     `Starte die Zeiterfassung auf Projekt ${sampleProject} in Kategorie ${sampleCategory}`,
+    'Lege Kategorie Beratung und Projekt Kundenportal an und starte darauf die Zeiterfassung',
+    'Lege Projekt Website Relaunch an',
     'Pausiere die Zeiterfassung',
     'Setze die Zeiterfassung fort',
     'Stoppe die Zeiterfassung, Notiz: Abstimmung abgeschlossen und nächste Schritte geplant',
+    'Stoppe die Zeiterfassung',
     'Notiz: Fehleranalyse am Backend durchgeführt',
     'Was läuft gerade?',
   ];
-
-  const isListeningCommand = isListening && listenMode === 'command';
-  const isListeningNote = isListening && listenMode === 'note';
 
   return (
     <section
       aria-label="Sprachsteuerung"
       className={`rounded-2xl border bg-white p-3.5 shadow-sm transition-colors sm:p-4 ${
-        isListening
-          ? 'border-rose-300 ring-2 ring-rose-100'
-          : 'border-slate-200'
+        isListening ? 'border-rose-300 ring-2 ring-rose-100' : 'border-slate-200'
       }`}
     >
       {/* Main Command Row */}
@@ -445,17 +389,17 @@ export function VoiceControlBar({
         <button
           type="button"
           disabled={isProcessing || isBusy || !speechSupported}
-          onClick={() => startListening('command')}
+          onClick={startListening}
           title={
             speechSupported
-              ? isListeningCommand
+              ? isListening
                 ? 'Zuhören beenden'
                 : 'Sprachbefehl sprechen (Alt + V)'
               : 'Spracherkennung in diesem Browser nicht verfügbar'
           }
-          aria-label={isListeningCommand ? 'Sprachsteuerung stoppen' : 'Sprachbefehl starten'}
+          aria-label={isListening ? 'Sprachsteuerung stoppen' : 'Sprachbefehl starten'}
           className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl px-4 text-xs font-semibold shadow-xs transition focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-            isListeningCommand
+            isListening
               ? 'bg-rose-600 text-white hover:bg-rose-700 focus:ring-rose-500'
               : 'bg-indigo-600 text-white hover:bg-indigo-700 focus:ring-indigo-500'
           }`}
@@ -465,7 +409,7 @@ export function VoiceControlBar({
               <Loader2 className="h-4 w-4 animate-spin" />
               <span>Verarbeite…</span>
             </>
-          ) : isListeningCommand ? (
+          ) : isListening ? (
             <>
               <span className="relative flex h-2.5 w-2.5">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
@@ -483,10 +427,11 @@ export function VoiceControlBar({
         </button>
 
         {/* Live transcript display or text command input */}
-        {isListeningCommand ? (
+        {isListening ? (
           <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 text-sm text-rose-900">
             <span className="truncate font-medium">
-              {liveTranscript || `Sprich jetzt, z. B. „Starte Projekt ${sampleProject} in Kategorie ${sampleCategory}“…`}
+              {liveTranscript ||
+                `Sprich jetzt, z. B. „Starte Projekt ${sampleProject} in Kategorie ${sampleCategory}“…`}
             </span>
           </div>
         ) : (
@@ -496,7 +441,7 @@ export function VoiceControlBar({
               value={manualInput}
               onChange={(e) => setManualInput(e.target.value)}
               disabled={isProcessing || isBusy}
-              placeholder={`Sprachbefehl sprechen oder tippen (z. B. „Starte ${sampleProject} in ${sampleCategory}“)`}
+              placeholder={`Sprachbefehl sprechen oder tippen (z. B. „Lege Kategorie Z und Projekt XY an und starte“)`}
               aria-label="Sprachbefehl als Text eingeben"
               className="h-11 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100 sm:text-sm"
             />
@@ -623,7 +568,7 @@ export function VoiceControlBar({
           </div>
 
           {/* Action button to edit booked entry note */}
-          {feedback.bookedEntry && !feedback.needsNoteFollowUp && (
+          {feedback.bookedEntry && (
             <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-emerald-200/70 pt-2">
               <button
                 type="button"
@@ -635,75 +580,8 @@ export function VoiceControlBar({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 shadow-2xs ring-1 ring-emerald-200 hover:bg-emerald-50"
               >
                 <FileText className="h-3.5 w-3.5" />
-                Notiz im Editor bearbeiten / KI glätten
+                Notiz im Editor bearbeiten
               </button>
-            </div>
-          )}
-
-          {/* Guided Follow-up Note Dictation after Voice Stop */}
-          {feedback.bookedEntry && feedback.needsNoteFollowUp && (
-            <div className="mt-3 space-y-2 border-t border-emerald-200/70 pt-2.5">
-              <p className="text-[11px] font-semibold text-emerald-900">
-                Notiz für diese Buchung hinzufügen:
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={!speechSupported || isProcessing}
-                  onClick={() => startListening('note')}
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
-                    isListeningNote
-                      ? 'bg-rose-600 text-white hover:bg-rose-700'
-                      : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                  } disabled:opacity-50`}
-                >
-                  {isListeningNote ? (
-                    <>
-                      <MicOff className="h-3.5 w-3.5 animate-pulse" />
-                      <span>Diktat stoppen</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="h-3.5 w-3.5" />
-                      <span>Notiz diktieren</span>
-                    </>
-                  )}
-                </button>
-
-                <input
-                  type="text"
-                  value={isListeningNote && liveTranscript ? liveTranscript : followUpNoteText}
-                  onChange={(e) => setFollowUpNoteText(e.target.value)}
-                  placeholder="Was wurde erledigt?"
-                  className="h-9 min-w-[180px] flex-1 rounded-lg border border-emerald-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                />
-
-                <button
-                  type="button"
-                  disabled={!followUpNoteText.trim() || isProcessing}
-                  onClick={() => {
-                    if (feedback.bookedEntry) {
-                      void handleSaveFollowUp(feedback.bookedEntry, followUpNoteText);
-                    }
-                  }}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                >
-                  Speichern
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (feedback.bookedEntry) {
-                      onOpenNoteEditor(feedback.bookedEntry);
-                    }
-                  }}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  Editor
-                </button>
-              </div>
             </div>
           )}
 

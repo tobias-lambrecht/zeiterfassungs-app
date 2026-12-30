@@ -183,16 +183,17 @@ export function AiUsageModal({ isOpen, onClose, records, isAdmin }: AiUsageModal
           {/* Recent calls */}
           <div className="flex flex-col gap-2">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Letzte KI-Glättungen ({recentRecords.length})
+              Letzte KI-Aufrufe ({recentRecords.length})
             </h3>
             {recentRecords.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center">
                 <Sparkles className="mx-auto h-6 w-6 text-slate-300" />
                 <p className="mt-2 text-xs font-medium text-slate-600">
-                  Noch keine KI-Glättungen protokolliert
+                  Noch keine KI-Aufrufe protokolliert
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-400">
-                  Sobald du einen Kommentar mit KI glättest, erscheinen hier Tokens und Kosten.
+                  Sobald du Sprachbefehle mit KI nutzt oder Kommentare glättest, erscheinen hier
+                  Tokens und Kosten.
                 </p>
               </div>
             ) : (
@@ -203,11 +204,21 @@ export function AiUsageModal({ isOpen, onClose, records, isAdmin }: AiUsageModal
                     className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-medium text-slate-800">
-                        {formatDateTime(rec.createdAt)} ·{' '}
+                      <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800">
+                        <span>{formatDateTime(rec.createdAt)}</span>
+                        <span>·</span>
                         <span className="font-mono-timer text-slate-600">
                           {formatNumber(rec.totalTokens)} Tokens
                         </span>
+                        {rec.feature === 'voice_command' ? (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            Sprachbefehl
+                          </span>
+                        ) : (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            KI-Glättung
+                          </span>
+                        )}
                       </div>
                       <div className="truncate text-[11px] text-slate-400">
                         {rec.model}

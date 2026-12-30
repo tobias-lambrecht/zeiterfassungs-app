@@ -40,6 +40,7 @@ import {
 } from './firebase';
 import {
   ADMIN_EMAIL,
+  PROJECT_COLORS,
   type AiUsageRecord,
   type AllowedUser,
   type Category,
@@ -437,6 +438,7 @@ export default function App() {
             ownerId: String(data.ownerId || ''),
             userEmail: String(data.userEmail || ''),
             model: String(data.model || ''),
+            feature: typeof data.feature === 'string' ? data.feature : undefined,
             promptTokens: Number(data.promptTokens || 0),
             candidateTokens: Number(data.candidateTokens || 0),
             totalTokens: Number(data.totalTokens || 0),
@@ -576,17 +578,18 @@ export default function App() {
     name: string;
     description: string;
     color: string;
-  }) => {
+  }): Promise<{ id: string; name: string } | null> => {
     setIsBusy(true);
     setErrorMessage(null);
     try {
       const currentUser = await ensureSignedIn();
-      if (!currentUser) return;
+      if (!currentUser) return null;
 
+      const trimmedName = input.name.trim().slice(0, 100);
       const now = Date.now();
       const payload: Record<string, unknown> = {
         ownerId: currentUser.uid,
-        name: input.name.slice(0, 100),
+        name: trimmedName,
         color: input.color,
         status: 'active',
         createdAt: now,
@@ -598,12 +601,14 @@ export default function App() {
 
       const ref = await addDoc(collection(db, 'projects'), payload);
       setSelectedProjectId(ref.id);
+      return { id: ref.id, name: trimmedName };
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.CREATE, 'projects');
       } catch {
         setErrorMessage('Projekt konnte nicht gespeichert werden.');
       }
+      return null;
     } finally {
       setIsBusy(false);
     }
@@ -713,15 +718,19 @@ export default function App() {
   };
 
   // --- Categories CRUD ---
-  const handleCreateCategory = async (input: CategoryInput) => {
-    if (!user) return;
+  const handleCreateCategory = async (
+    input: CategoryInput,
+  ): Promise<{ id: string; name: string } | null> => {
+    const currentUser = await ensureSignedIn();
+    if (!currentUser) return null;
     setIsBusy(true);
     setErrorMessage(null);
     try {
+      const trimmedName = input.name.trim().slice(0, 80);
       const now = Date.now();
       const payload: Record<string, unknown> = {
-        ownerId: user.uid,
-        name: input.name.slice(0, 80),
+        ownerId: currentUser.uid,
+        name: trimmedName,
         color: input.color,
         trackPauses: Boolean(input.trackPauses),
         legalSmoothing: Boolean(input.legalSmoothing),
@@ -734,12 +743,14 @@ export default function App() {
       };
       const ref = await addDoc(collection(db, 'categories'), payload);
       if (!selectedCategoryId) setSelectedCategoryId(ref.id);
+      return { id: ref.id, name: trimmedName };
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.CREATE, 'categories');
       } catch {
         setErrorMessage('Kategorie konnte nicht gespeichert werden.');
       }
+      return null;
     } finally {
       setIsBusy(false);
     }
@@ -849,6 +860,7 @@ export default function App() {
     projectId: string,
     categoryId: string,
     initialNote = '',
+    overrides?: { projectName?: string; categoryName?: string },
   ): Promise<RunningTimer | null> => {
     setErrorMessage(null);
     const currentUser = await ensureSignedIn();
@@ -859,10 +871,10 @@ export default function App() {
 
     const nextTimer: RunningTimer = {
       id: createTimerId(),
-      projectId: project?.id,
-      projectName: project?.name,
-      categoryId: category?.id,
-      categoryName: category?.name,
+      projectId: project?.id || (projectId || undefined),
+      projectName: project?.name || overrides?.projectName,
+      categoryId: category?.id || (categoryId || undefined),
+      categoryName: category?.name || overrides?.categoryName,
       note: initialNote.trim().slice(0, 4000),
       startTime: Date.now(),
       isPaused: false,
@@ -1163,6 +1175,28 @@ export default function App() {
     return parts.join(' · ');
   };
 
+  const polishVoiceNoteIfPossible = async (
+    rawNote: string,
+    projectName?: string,
+    categoryName?: string,
+  ): Promise<{ text: string; polished: boolean }> => {
+    const trimmed = rawNote.trim();
+    if (!trimmed) return { text: '', polished: false };
+    if (!isOnline || !auth.currentUser) {
+      return { text: trimmed, polished: false };
+    }
+    try {
+      const polished = await handlePolishWithAi({
+        text: trimmed,
+        projectName,
+        categoryName,
+      });
+      return { text: polished.trim() || trimmed, polished: true };
+    } catch {
+      return { text: trimmed, polished: false };
+    }
+  };
+
   const handleExecuteVoiceIntent = async (
     intent: VoiceCommandIntent,
   ): Promise<VoiceExecutionFeedback> => {
@@ -1172,6 +1206,139 @@ export default function App() {
     };
 
     switch (intent.action) {
+      case 'create': {
+        const createdSteps: string[] = [];
+        let resolvedProjectId = intent.projectId || '';
+        let resolvedProjectName = intent.projectName || '';
+        let resolvedCategoryId = intent.categoryId || '';
+        let resolvedCategoryName = intent.categoryName || '';
+
+        if (intent.createCategoryName) {
+          const existingCat = categories.find(
+            (c) => c.name.trim().toLowerCase() === intent.createCategoryName!.trim().toLowerCase(),
+          );
+          if (existingCat) {
+            resolvedCategoryId = existingCat.id;
+            resolvedCategoryName = existingCat.name;
+            createdSteps.push(`Kategorie „${existingCat.name}“ (bereits vorhanden)`);
+          } else {
+            const color = PROJECT_COLORS[(categories.length + 1) % PROJECT_COLORS.length].hex;
+            const createdCat = await handleCreateCategory({
+              name: intent.createCategoryName,
+              color,
+              trackPauses: false,
+              legalSmoothing: false,
+              legalMaxDailyHours: 10,
+              legalTargetDailyHours: 8,
+              legalMinRestHours: 11,
+              legalAllowWeekendWork: false,
+            });
+            if (!createdCat) {
+              return {
+                ...base,
+                status: 'error',
+                message: `Kategorie „${intent.createCategoryName}“ konnte nicht angelegt werden.`,
+              };
+            }
+            resolvedCategoryId = createdCat.id;
+            resolvedCategoryName = createdCat.name;
+            setSelectedCategoryId(createdCat.id);
+            createdSteps.push(`Kategorie „${createdCat.name}“ angelegt`);
+          }
+        }
+
+        if (intent.createProjectName) {
+          const existingProj = activeProjects.find(
+            (p) => p.name.trim().toLowerCase() === intent.createProjectName!.trim().toLowerCase(),
+          );
+          if (existingProj) {
+            resolvedProjectId = existingProj.id;
+            resolvedProjectName = existingProj.name;
+            createdSteps.push(`Projekt „${existingProj.name}“ (bereits vorhanden)`);
+          } else {
+            const color = PROJECT_COLORS[projects.length % PROJECT_COLORS.length].hex;
+            const createdProj = await handleCreateProject({
+              name: intent.createProjectName,
+              description: '',
+              color,
+            });
+            if (!createdProj) {
+              return {
+                ...base,
+                status: 'error',
+                message: `Projekt „${intent.createProjectName}“ konnte nicht angelegt werden.`,
+              };
+            }
+            resolvedProjectId = createdProj.id;
+            resolvedProjectName = createdProj.name;
+            setSelectedProjectId(createdProj.id);
+            createdSteps.push(`Projekt „${createdProj.name}“ angelegt`);
+          }
+        }
+
+        if (createdSteps.length === 0 && !intent.startTimerAfterCreate) {
+          return {
+            ...base,
+            status: 'warning',
+            message:
+              'Kein Projekt- oder Kategoriename erkannt. Sage z. B. „Lege Projekt Kundenportal an“ oder „Lege Kategorie Beratung und Projekt Kundenportal an und starte die Zeiterfassung“.',
+          };
+        }
+
+        if (intent.startTimerAfterCreate) {
+          if (resolvedProjectId) setSelectedProjectId(resolvedProjectId);
+          if (resolvedCategoryId) setSelectedCategoryId(resolvedCategoryId);
+
+          const polishedNote = intent.note
+            ? await polishVoiceNoteIfPossible(
+                intent.note,
+                resolvedProjectName || undefined,
+                resolvedCategoryName || undefined,
+              )
+            : { text: '', polished: false };
+
+          const started = await handleStartTimer(
+            resolvedProjectId,
+            resolvedCategoryId,
+            polishedNote.text,
+            {
+              projectName: resolvedProjectName || undefined,
+              categoryName: resolvedCategoryName || undefined,
+            },
+          );
+          if (!started) {
+            return {
+              ...base,
+              status: 'error',
+              message: `${createdSteps.join(' · ')} – aber die Zeiterfassung konnte nicht gestartet werden.`,
+            };
+          }
+
+          const label = describeTimerLabel(started);
+          const noteSuffix = started.note
+            ? ` · Notiz${polishedNote.polished ? ' (KI-geglättet)' : ''}: „${started.note}“`
+            : '';
+          const summary =
+            createdSteps.length > 0
+              ? `${createdSteps.join(' & ')} und Zeiterfassung gestartet: ${label}${noteSuffix}`
+              : `Zeiterfassung gestartet: ${label}${noteSuffix}`;
+          return {
+            ...base,
+            status: 'success',
+            message: summary,
+            spokenMessage: `${createdSteps.join(' und ')} und Zeiterfassung gestartet für ${label}.`,
+          };
+        }
+
+        const msg = `${createdSteps.join(' & ')}.`;
+        return {
+          ...base,
+          status: 'success',
+          message: msg,
+          spokenMessage: msg,
+        };
+      }
+
       case 'start': {
         if (intent.unmatchedProjectQuery || intent.unmatchedCategoryQuery) {
           const missing: string[] = [];
@@ -1181,7 +1348,7 @@ export default function App() {
           if (intent.unmatchedCategoryQuery) {
             missing.push(`Kategorie „${intent.unmatchedCategoryQuery}“`);
           }
-          const msg = `${missing.join(' und ')} wurde nicht gefunden. Bitte prüfe den Namen oder lege es zuerst an.`;
+          const msg = `${missing.join(' und ')} wurde nicht gefunden. Sage z. B. „Lege ${missing.join(' und ')} an und starte die Zeiterfassung“.`;
           return { ...base, status: 'warning', message: msg };
         }
 
@@ -1196,10 +1363,21 @@ export default function App() {
         if (intent.projectId) setSelectedProjectId(intent.projectId);
         if (intent.categoryId) setSelectedCategoryId(intent.categoryId);
 
+        const targetProjectName =
+          intent.projectName ||
+          (targetProjectId ? activeProjects.find((p) => p.id === targetProjectId)?.name : undefined);
+        const targetCategoryName =
+          intent.categoryName ||
+          (targetCategoryId ? categoriesById[targetCategoryId]?.name : undefined);
+
+        const polishedNote = intent.note
+          ? await polishVoiceNoteIfPossible(intent.note, targetProjectName, targetCategoryName)
+          : { text: '', polished: false };
+
         const started = await handleStartTimer(
           targetProjectId,
           targetCategoryId,
-          intent.note || '',
+          polishedNote.text,
         );
         if (!started) {
           return {
@@ -1210,7 +1388,9 @@ export default function App() {
         }
 
         const label = describeTimerLabel(started);
-        const noteSuffix = started.note ? ` · Notiz: „${started.note}“` : '';
+        const noteSuffix = started.note
+          ? ` · Notiz${polishedNote.polished ? ' (KI-geglättet)' : ''}: „${started.note}“`
+          : '';
         return {
           ...base,
           status: 'success',
@@ -1316,9 +1496,13 @@ export default function App() {
         if (intent.applyToAll && runningTimers.length > 1) {
           let lastBooked: TimeEntry | null = null;
           let count = 0;
+          const polishedBatchNote = intent.note
+            ? await polishVoiceNoteIfPossible(intent.note)
+            : { text: '', polished: false };
+
           for (const t of runningTimers) {
             const booked = await handleStopAndBook(t.id, {
-              note: intent.note,
+              note: polishedBatchNote.text || undefined,
               skipNoteModal: true,
             });
             if (booked) {
@@ -1326,22 +1510,38 @@ export default function App() {
               count += 1;
             }
           }
+          if (lastBooked && !lastBooked.note) {
+            setEditingNoteEntry(lastBooked);
+            setEditingNoteIsNew(true);
+          }
           return {
             ...base,
             status: 'success',
-            message: `${count} Zeiterfassungen gestoppt und gebucht.${intent.note ? ` Notiz: „${intent.note}“` : ''}`,
+            message: `${count} Zeiterfassungen gestoppt und gebucht.${
+              polishedBatchNote.text
+                ? ` Notiz${polishedBatchNote.polished ? ' (KI-geglättet)' : ''}: „${polishedBatchNote.text}“`
+                : ''
+            }`,
             spokenMessage: `${count} Zeiterfassungen gestoppt und gebucht.`,
             bookedEntry: lastBooked || undefined,
-            needsNoteFollowUp: Boolean(lastBooked && !lastBooked.note),
           };
         }
 
         const target =
           (intent.timerId && runningTimers.find((t) => t.id === intent.timerId)) ||
           runningTimers[0];
+
+        const polishedStopNote = intent.note
+          ? await polishVoiceNoteIfPossible(intent.note, target.projectName, target.categoryName)
+          : { text: '', polished: false };
+
+        const hasFinalNote = Boolean(polishedStopNote.text || target.note.trim());
+
+        // If a note was provided (or already attached to the timer), save it directly.
+        // If no note exists yet, open the exact same NoteEditorModal as manual Stop.
         const booked = await handleStopAndBook(target.id, {
-          note: intent.note,
-          skipNoteModal: true,
+          note: polishedStopNote.text || undefined,
+          skipNoteModal: hasFinalNote,
         });
         if (!booked) {
           return {
@@ -1357,20 +1557,18 @@ export default function App() {
           return {
             ...base,
             status: 'success',
-            message: `Gestoppt & gebucht (${duration}): ${label} · Notiz: „${booked.note}“`,
-            spokenMessage: `Zeiterfassung für ${label} gestoppt und mit Notiz gespeichert.`,
+            message: `Gestoppt & gebucht (${duration}): ${label} · Notiz${polishedStopNote.polished ? ' (KI-geglättet)' : ''}: „${booked.note}“`,
+            spokenMessage: `Zeiterfassung für ${label} gestoppt und mit geglätteter Notiz gespeichert.`,
             bookedEntry: booked,
-            needsNoteFollowUp: false,
           };
         }
 
         return {
           ...base,
           status: 'success',
-          message: `Gestoppt & gebucht (${duration}): ${label}. Möchtest du noch eine Notiz diktieren?`,
-          spokenMessage: `Zeiterfassung für ${label} gestoppt und gebucht. Du kannst jetzt eine Notiz diktieren.`,
+          message: `Gestoppt & gebucht (${duration}): ${label}. Das Notizfenster wurde geöffnet.`,
+          spokenMessage: `Zeiterfassung für ${label} gestoppt und gebucht.`,
           bookedEntry: booked,
-          needsNoteFollowUp: true,
         };
       }
 
@@ -1388,31 +1586,40 @@ export default function App() {
           const target =
             (intent.timerId && runningTimers.find((t) => t.id === intent.timerId)) ||
             runningTimers[0];
-          handleSetTimerNote(target.id, noteText, Boolean(intent.appendNote));
+          const polished = await polishVoiceNoteIfPossible(
+            noteText,
+            target.projectName,
+            target.categoryName,
+          );
+          handleSetTimerNote(target.id, polished.text, Boolean(intent.appendNote));
           const label = describeTimerLabel(target);
           return {
             ...base,
             status: 'success',
-            message: `Notiz am laufenden Timer (${label}) gespeichert: „${noteText}“`,
+            message: `Notiz${polished.polished ? ' (KI-geglättet)' : ''} am laufenden Timer (${label}) gespeichert: „${polished.text}“`,
             spokenMessage: 'Notiz am laufenden Timer gespeichert.',
           };
         }
 
         if (entries.length > 0) {
           const latest = entries[0];
+          const polished = await polishVoiceNoteIfPossible(
+            noteText,
+            latest.projectName,
+            latest.categoryName,
+          );
           const nextNote =
             intent.appendNote && latest.note?.trim()
-              ? `${latest.note.trim()}\n${noteText}`
-              : noteText;
+              ? `${latest.note.trim()}\n${polished.text}`
+              : polished.text;
           await handleUpdateEntryNote(latest.id, nextNote);
           const updatedEntry: TimeEntry = { ...latest, note: nextNote };
           return {
             ...base,
             status: 'success',
-            message: `Notiz zur letzten Buchung gespeichert: „${noteText}“`,
+            message: `Notiz${polished.polished ? ' (KI-geglättet)' : ''} zur letzten Buchung gespeichert: „${polished.text}“`,
             spokenMessage: 'Notiz zur letzten Buchung gespeichert.',
             bookedEntry: updatedEntry,
-            needsNoteFollowUp: false,
           };
         }
 
@@ -1486,7 +1693,7 @@ export default function App() {
           status: 'warning',
           message:
             intent.explanation ||
-            'Befehl nicht eindeutig erkannt. Sage z. B. „Starte Projekt XY in Kategorie Z“, „Pausiere die Zeiterfassung“ oder „Stoppe die Zeiterfassung, Notiz: …“.',
+            'Befehl nicht eindeutig erkannt. Sage z. B. „Starte Projekt XY in Kategorie Z“, „Lege Kategorie Z und Projekt XY an und starte die Zeiterfassung“ oder „Stoppe die Zeiterfassung, Notiz: …“.',
         };
     }
   };
@@ -1786,7 +1993,6 @@ export default function App() {
               externalTriggerCount={voiceTriggerCount}
               onParseWithAi={handleParseVoiceCommandWithAi}
               onExecuteIntent={handleExecuteVoiceIntent}
-              onSaveFollowUpNote={handleUpdateEntryNote}
               onOpenNoteEditor={(entry) => {
                 setEditingNoteEntry(entry);
                 setEditingNoteIsNew(false);
@@ -1876,7 +2082,9 @@ export default function App() {
         projects={projects}
         totalsByProject={totalsByProject}
         runningProjectIds={runningProjectIds}
-        onCreateProject={handleCreateProject}
+        onCreateProject={async (input) => {
+          await handleCreateProject(input);
+        }}
         onUpdateProject={handleUpdateProject}
         onCompleteProject={handleCompleteProject}
         onReopenProject={handleReopenProject}
@@ -1888,7 +2096,9 @@ export default function App() {
         isOpen={isCategoriesOpen}
         onClose={() => setIsCategoriesOpen(false)}
         categories={categories}
-        onCreateCategory={handleCreateCategory}
+        onCreateCategory={async (input) => {
+          await handleCreateCategory(input);
+        }}
         onUpdateCategory={handleUpdateCategory}
         onDeleteCategory={handleDeleteCategory}
         isBusy={isBusy}

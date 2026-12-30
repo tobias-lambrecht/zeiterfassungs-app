@@ -6,6 +6,7 @@ export type VoiceCommandAction =
   | 'add_note'
   | 'discard'
   | 'status'
+  | 'create'
   | 'unknown';
 
 export interface VoiceCommandIntent {
@@ -13,9 +14,12 @@ export interface VoiceCommandIntent {
   projectId?: string;
   projectName?: string;
   unmatchedProjectQuery?: string;
+  createProjectName?: string;
   categoryId?: string;
   categoryName?: string;
   unmatchedCategoryQuery?: string;
+  createCategoryName?: string;
+  startTimerAfterCreate?: boolean;
   timerId?: string;
   applyToAll?: boolean;
   note?: string;
@@ -354,6 +358,15 @@ export function parseVoiceCommandLocal(
 
   const applyToAll = /\b(?:alle|saemtliche|beide)\b/.test(folded);
 
+  const hasCreateVerb =
+    /\b(?:lege|leg|anlegen|erstelle|erstell|erstellen|neues projekt|neue kategorie|fuege.*(?:projekt|kategorie).*hinzu)\b/.test(
+      folded,
+    );
+  const hasStartVerb =
+    /\b(?:starte|starten|start|beginne|beginnen|beginn|erfasse|erfassen|neue zeiterfassung|zeiterfassung|timer|arbeite an|los)\b/.test(
+      folded,
+    );
+
   // Determine action
   let action: VoiceCommandAction = 'unknown';
 
@@ -387,11 +400,9 @@ export function parseVoiceCommandLocal(
     )
   ) {
     action = 'stop';
-  } else if (
-    /\b(?:starte|starten|start|beginne|beginnen|beginn|erfasse|erfassen|neue zeiterfassung|zeiterfassung|timer|arbeite an|los)\b/.test(
-      folded,
-    )
-  ) {
+  } else if (hasCreateVerb) {
+    action = 'create';
+  } else if (hasStartVerb) {
     action = 'start';
   } else if (note) {
     action = 'add_note';
@@ -399,26 +410,39 @@ export function parseVoiceCommandLocal(
 
   // Extract explicit project & category clauses
   const projectClauseMatch = commandPart.match(
-    /(?:(?:auf|für|fuer|im|am|beim|zu|zum|zur)\s+)?projekt\s+(.+?)(?=\s+(?:und\s+)?(?:in\s+(?:der\s+)?)?kategorie\b|\s+(?:und\s+)?(?:mit|notiz|kommentar|beschreibung|pausier|stopp|beend|fortsetz|weiter)\b|$)/i,
+    /(?:(?:auf|für|fuer|im|am|beim|zu|zum|zur)\s+)?(?:(?:ein(?:em|es)?\s+)?neue[rsmn]?\s+)?projekt\s+(.+?)(?=\s+(?:an|hinzu)\b|\s*,|\s+(?:und\s+)?(?:(?:in|mit|als|unter)\s+(?:der\s+|die\s+|einer\s+)?)?(?:(?:eine?\s+)?neue[rsmn]?\s+)?kategorie\b|\s+(?:und\s+)?(?:mit|notiz|kommentar|beschreibung|starte|starten|beginne|erfasse|pausier|stopp|beend|fortsetz|weiter)\b|$)/i,
   );
   const categoryClauseMatch = commandPart.match(
-    /(?:(?:in|mit|als|unter|für|fuer)\s+(?:der\s+|die\s+)?)?kategorie\s+(.+?)(?=\s+(?:und\s+)?(?:auf|für|fuer|im|am)?\s*projekt\b|\s+(?:und\s+)?(?:mit|notiz|kommentar|beschreibung|pausier|stopp|beend|fortsetz|weiter)\b|$)/i,
+    /(?:(?:in|mit|als|unter|für|fuer)\s+(?:der\s+|die\s+|einer\s+)?)?(?:(?:eine?\s+)?neue[rsmn]?\s+)?kategorie\s+(.+?)(?=\s+(?:an|hinzu)\b|\s*,|\s+(?:und\s+)?(?:(?:auf|für|fuer|im|am)\s+(?:dem\s+|einem\s+)?)?(?:(?:ein\s+)?neue[rsmn]?\s+)?projekt\b|\s+(?:und\s+)?(?:mit|notiz|kommentar|beschreibung|starte|starten|beginne|erfasse|pausier|stopp|beend|fortsetz|weiter)\b|$)/i,
   );
 
   let projectId: string | undefined;
   let projectName: string | undefined;
   let unmatchedProjectQuery: string | undefined;
+  let createProjectName: string | undefined;
 
   if (projectClauseMatch && projectClauseMatch[1]) {
     const query = cleanEntityPhrase(projectClauseMatch[1]);
-    const match =
-      findBestNamedMatch(query, context.activeProjects, 0.62) ||
-      findBestNamedMatch(`Projekt ${query}`, context.activeProjects, 0.62);
-    if (match) {
-      projectId = match.item.id;
-      projectName = match.item.name;
-    } else if (query) {
-      unmatchedProjectQuery = query;
+    if (action === 'create') {
+      const exactMatch =
+        findBestNamedMatch(query, context.activeProjects, 0.92) ||
+        findBestNamedMatch(`Projekt ${query}`, context.activeProjects, 0.92);
+      if (exactMatch) {
+        projectId = exactMatch.item.id;
+        projectName = exactMatch.item.name;
+      } else if (query) {
+        createProjectName = query;
+      }
+    } else {
+      const match =
+        findBestNamedMatch(query, context.activeProjects, 0.62) ||
+        findBestNamedMatch(`Projekt ${query}`, context.activeProjects, 0.62);
+      if (match) {
+        projectId = match.item.id;
+        projectName = match.item.name;
+      } else if (query) {
+        unmatchedProjectQuery = query;
+      }
     }
   } else {
     const implicitProject = findEntityMentionedInCommand(commandPart, context.activeProjects);
@@ -431,17 +455,30 @@ export function parseVoiceCommandLocal(
   let categoryId: string | undefined;
   let categoryName: string | undefined;
   let unmatchedCategoryQuery: string | undefined;
+  let createCategoryName: string | undefined;
 
   if (categoryClauseMatch && categoryClauseMatch[1]) {
     const query = cleanEntityPhrase(categoryClauseMatch[1]);
-    const match =
-      findBestNamedMatch(query, context.categories, 0.62) ||
-      findBestNamedMatch(`Kategorie ${query}`, context.categories, 0.62);
-    if (match) {
-      categoryId = match.item.id;
-      categoryName = match.item.name;
-    } else if (query) {
-      unmatchedCategoryQuery = query;
+    if (action === 'create') {
+      const exactMatch =
+        findBestNamedMatch(query, context.categories, 0.92) ||
+        findBestNamedMatch(`Kategorie ${query}`, context.categories, 0.92);
+      if (exactMatch) {
+        categoryId = exactMatch.item.id;
+        categoryName = exactMatch.item.name;
+      } else if (query) {
+        createCategoryName = query;
+      }
+    } else {
+      const match =
+        findBestNamedMatch(query, context.categories, 0.62) ||
+        findBestNamedMatch(`Kategorie ${query}`, context.categories, 0.62);
+      if (match) {
+        categoryId = match.item.id;
+        categoryName = match.item.name;
+      } else if (query) {
+        unmatchedCategoryQuery = query;
+      }
     }
   } else {
     const implicitCategory = findEntityMentionedInCommand(commandPart, context.categories);
@@ -450,6 +487,8 @@ export function parseVoiceCommandLocal(
       categoryName = implicitCategory.item.name;
     }
   }
+
+  const startTimerAfterCreate = action === 'create' && hasStartVerb ? true : undefined;
 
   // If no explicit action keyword was spoken, but a project/category was matched with "auf ..."
   if (action === 'unknown' && (projectId || categoryId) && /\b(?:auf|fuer|für)\b/.test(lower)) {
@@ -487,9 +526,12 @@ export function parseVoiceCommandLocal(
     projectId,
     projectName,
     unmatchedProjectQuery,
+    createProjectName,
     categoryId,
     categoryName,
     unmatchedCategoryQuery,
+    createCategoryName,
+    startTimerAfterCreate,
     timerId,
     applyToAll: applyToAll || undefined,
     note,

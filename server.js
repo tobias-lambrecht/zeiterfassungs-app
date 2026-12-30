@@ -78,7 +78,7 @@ async function verifyApprovedUser(req, res) {
   return decoded;
 }
 
-async function recordAiUsage(decoded, modelName, usageMeta) {
+async function recordAiUsage(decoded, modelName, usageMeta, feature = 'polish_note') {
   const promptTokens = Number(usageMeta?.promptTokenCount || 0);
   const thoughtsTokens = Number(usageMeta?.thoughtsTokenCount || 0);
   const candidateTokens = Number(usageMeta?.candidatesTokenCount || 0) + thoughtsTokens;
@@ -93,6 +93,7 @@ async function recordAiUsage(decoded, modelName, usageMeta) {
       ownerId: decoded.uid,
       userEmail: (decoded.email || '').trim().toLowerCase(),
       model: modelName,
+      feature,
       promptTokens,
       candidateTokens,
       totalTokens,
@@ -105,6 +106,7 @@ async function recordAiUsage(decoded, modelName, usageMeta) {
 
   return {
     model: modelName,
+    feature,
     promptTokens,
     candidateTokens,
     totalTokens,
@@ -171,7 +173,7 @@ app.post('/api/polish-note', async (req, res) => {
       return res.status(502).json({ error: 'KI konnte keinen geglätteten Text erzeugen.' });
     }
 
-    const usage = await recordAiUsage(decoded, modelName, response.usageMetadata);
+    const usage = await recordAiUsage(decoded, modelName, response.usageMetadata, 'polish_note');
 
     return res.status(200).json({
       polishedText,
@@ -193,6 +195,7 @@ const ALLOWED_VOICE_ACTIONS = new Set([
   'add_note',
   'discard',
   'status',
+  'create',
   'unknown',
 ]);
 
@@ -247,11 +250,14 @@ app.post('/api/voice-command', async (req, res) => {
       'Du bist der Sprachsteuerungs-Parser einer deutschen Zeiterfassungs-App ("Zeitwerk").',
       'Analysiere den gesprochenen Befehl des Nutzers und gib AUSSCHLIESSLICH ein gültiges JSON-Objekt mit genau diesem Schema zurück:',
       '{',
-      '  "action": "start" | "pause" | "resume" | "stop" | "add_note" | "discard" | "status" | "unknown",',
+      '  "action": "start" | "pause" | "resume" | "stop" | "add_note" | "discard" | "status" | "create" | "unknown",',
       '  "projectId": string | null,',
       '  "unmatchedProjectQuery": string | null,',
+      '  "createProjectName": string | null,',
       '  "categoryId": string | null,',
       '  "unmatchedCategoryQuery": string | null,',
+      '  "createCategoryName": string | null,',
+      '  "startTimerAfterCreate": boolean,',
       '  "timerId": string | null,',
       '  "applyToAll": boolean,',
       '  "note": string | null,',
@@ -260,10 +266,12 @@ app.post('/api/voice-command', async (req, res) => {
       '}',
       '',
       'Regeln:',
-      '- Matche genannte Projekte/Kategorien fehlertolerant (auch bei kleinen Spracherkennungs-Fehlern oder Abkürzungen) auf die vorhandenen IDs.',
-      '- Wenn der Nutzer explizit ein Projekt oder eine Kategorie nennt, die NICHT in der Liste existiert, setze projectId/categoryId auf null und schreibe den genannten Namen in unmatchedProjectQuery/unmatchedCategoryQuery.',
+      '- Wenn der Nutzer ein neues Projekt und/oder eine neue Kategorie anlegen will (z. B. "Lege Projekt XY an", "Erstelle Kategorie Z", "Lege Kategorie Z und Projekt XY an und starte darauf die Zeiterfassung"), nutze action="create".',
+      '- Setze dabei createProjectName bzw. createCategoryName auf den gewünschten Namen (falls noch nicht in der Liste vorhanden). Wenn eines davon schon exakt existiert, nutze dessen projectId/categoryId statt es neu anzulegen.',
+      '- Wenn im selben Befehl danach auch die Zeiterfassung gestartet werden soll ("und starte darauf die Zeiterfassung" / "und starte den Timer"), setze startTimerAfterCreate=true.',
+      '- Bei action="start": matche genannte Projekte/Kategorien fehlertolerant auf vorhandene IDs. Wenn der Nutzer ein nicht existierendes Projekt/Kategorie nur starten will (ohne "anlegen"/"erstellen"/"neu"), setze unmatchedProjectQuery/unmatchedCategoryQuery.',
       '- Bei "pause", "resume", "stop", "discard" oder "add_note": wähle die passende timerId aus runningTimers (bei "pause" bevorzugt nicht pausiert, bei "resume" bevorzugt pausiert). Wenn "alle" gemeint sind, setze applyToAll=true und timerId=null.',
-      '- Wenn beim Starten, Stoppen oder als eigener Befehl ("add_note") eine Notiz / ein Kommentar / eine Tätigkeit genannt wird, schreibe den sauber bereinigten Notiztext in "note" (ohne Einleitungsphrasen wie "Notiz:" oder "mit der Notiz").',
+      '- Wenn beim Starten, Stoppen, Anlegen+Starten oder als eigener Befehl ("add_note") eine Notiz / ein Kommentar / eine Tätigkeit genannt wird, schreibe den Notiztext in "note" (ohne Einleitungsphrasen wie "Notiz:" oder "mit der Notiz").',
       '- Erfinde niemals Projekt-IDs, Kategorie-IDs oder Timer-IDs, die nicht in den Listen stehen.',
       '',
       `Aktive Projekte: ${JSON.stringify(projects)}`,
@@ -307,6 +315,22 @@ app.post('/api/voice-command', async (req, res) => {
         ? runningTimers.find((t) => t.id === parsed.timerId)
         : undefined;
 
+    const createProjectName =
+      !matchedProject &&
+      typeof parsed?.createProjectName === 'string' &&
+      parsed.createProjectName.trim()
+        ? parsed.createProjectName.trim().slice(0, 100)
+        : undefined;
+
+    const createCategoryName =
+      !matchedCategory &&
+      typeof parsed?.createCategoryName === 'string' &&
+      parsed.createCategoryName.trim()
+        ? parsed.createCategoryName.trim().slice(0, 80)
+        : undefined;
+
+    const startTimerAfterCreate = Boolean(parsed?.startTimerAfterCreate) || undefined;
+
     const note =
       typeof parsed?.note === 'string' && parsed.note.trim()
         ? parsed.note.trim().slice(0, 4000)
@@ -314,6 +338,7 @@ app.post('/api/voice-command', async (req, res) => {
 
     const unmatchedProjectQuery =
       !matchedProject &&
+      !createProjectName &&
       typeof parsed?.unmatchedProjectQuery === 'string' &&
       parsed.unmatchedProjectQuery.trim()
         ? parsed.unmatchedProjectQuery.trim().slice(0, 100)
@@ -321,6 +346,7 @@ app.post('/api/voice-command', async (req, res) => {
 
     const unmatchedCategoryQuery =
       !matchedCategory &&
+      !createCategoryName &&
       typeof parsed?.unmatchedCategoryQuery === 'string' &&
       parsed.unmatchedCategoryQuery.trim()
         ? parsed.unmatchedCategoryQuery.trim().slice(0, 80)
@@ -331,7 +357,7 @@ app.post('/api/voice-command', async (req, res) => {
         ? parsed.explanation.trim().slice(0, 300)
         : undefined;
 
-    const usage = await recordAiUsage(decoded, modelName, response.usageMetadata);
+    const usage = await recordAiUsage(decoded, modelName, response.usageMetadata, 'voice_command');
 
     return res.status(200).json({
       intent: {
@@ -339,9 +365,12 @@ app.post('/api/voice-command', async (req, res) => {
         projectId: matchedProject?.id,
         projectName: matchedProject?.name,
         unmatchedProjectQuery,
+        createProjectName,
         categoryId: matchedCategory?.id,
         categoryName: matchedCategory?.name,
         unmatchedCategoryQuery,
+        createCategoryName,
+        startTimerAfterCreate,
         timerId: matchedTimer?.id,
         applyToAll: Boolean(parsed?.applyToAll) || undefined,
         note,
